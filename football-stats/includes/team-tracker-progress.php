@@ -2,17 +2,49 @@
 /** Renders played/remaining games and points progress from the selected standings snapshot. */
 // Uses the selected table snapshot, never a separate live-data query.
 $trackerPlayed = max(0, (int)$games_played);
+$trackerTotalGames = (int)$trackerTotalGames;
 $trackerRemaining = max(0, $trackerTotalGames - $trackerPlayed);
 $trackerPoints = (int)$team['points'];
 $trackerResultPoints = $trackerScoring ?? ['win' => 3, 'draw' => 1, 'loss' => 0];
-$trackerAvailable = $trackerRemaining * max($trackerResultPoints);
+$trackerWinPoints = max($trackerResultPoints);
+$trackerAvailable = $trackerRemaining * $trackerWinPoints;
 $trackerMaximum = $trackerPoints + $trackerAvailable;
 $trackerPercent = min(100, max(0, $trackerPlayed / max(1, $trackerTotalGames) * 100));
 $trackerPace = $trackerPlayed > 0 ? $trackerPoints / $trackerPlayed : null;
 $trackerProjection = $trackerPace === null ? null : min($trackerMaximum, max($trackerPoints + min($trackerResultPoints) * $trackerRemaining, $trackerPoints + $trackerPace * $trackerRemaining));
 $trackerPhase = $trackerRemaining === 0 ? 'Season complete' : ($trackerPlayed === 0 ? 'Season not started' : ($trackerPlayed < $halfway_point ? 'First half' : ($trackerPlayed === $halfway_point ? 'Halfway reached' : 'Second half')));
-$trackerMilestones = array_unique([5, 10, 15, 20, 25, 30, (int)$full_season_safety_target, (int)$extended_season_safety_target, (int)$guaranteed_season_safety_target, (int)$mathematical_season_safety_target, (int)$top_half_season_safety_target, 55, (int)$european_season_safety_target, 65, (int)$title_season_safety_target, 75, 80, 85, 90, 95, 100, 114]);
-sort($trackerMilestones);
+
+// Competition length drives the season maximum: 38 games → 114 pts, 46 games → 138 pts.
+$trackerLeagueProfiles = [
+    38 => 'Premier League',
+    46 => 'EFL / National League',
+];
+$trackerLeagueName = $trackerLeagueProfiles[$trackerTotalGames] ?? null;
+$trackerSeasonMaxPoints = $trackerTotalGames * $trackerWinPoints;
+
+$trackerBaseMilestones = [5, 10, 15, 19, 20, 23, 25, 30, 35, (int)$full_season_safety_target, (int)$extended_season_safety_target, (int)$guaranteed_season_safety_target, (int)$mathematical_season_safety_target, (int)$top_half_season_safety_target, 55, (int)$european_season_safety_target, 65, (int)$title_season_safety_target, 75, 80, 85, 90, 95, 100, 105, 110];
+
+if ($trackerSeasonMaxPoints > 0) {
+    // Drop any milestone beyond the league's true maximum, then append the maximum itself.
+    $trackerMilestones = array_values(array_unique(array_filter(
+        $trackerBaseMilestones,
+        function ($trackerMilestone) use ($trackerSeasonMaxPoints) {
+            return $trackerMilestone > 0 && $trackerMilestone <= $trackerSeasonMaxPoints;
+        }
+    )));
+    $trackerMilestones[] = $trackerSeasonMaxPoints;
+    $trackerMilestones = array_values(array_unique($trackerMilestones));
+    sort($trackerMilestones);
+} else {
+    $trackerMilestones = array_values(array_unique($trackerBaseMilestones));
+    sort($trackerMilestones);
+}
+
+// Phase badge parts: phase · percent · league (league omitted when unknown).
+$trackerPhaseBadge = $trackerPhase . ' · ' . round($trackerPercent, 1) . '%';
+if ($trackerLeagueName !== null) {
+    $trackerPhaseBadge .= ' · ' . $trackerLeagueName;
+}
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
@@ -29,6 +61,7 @@ sort($trackerMilestones);
 .tracker-progress table { width:100%; border-collapse:collapse; color:#fff; }
 .tracker-progress th,.tracker-progress td { padding:12px; text-align:left; border-bottom:1px solid #4b5362; white-space:nowrap; }
 .tracker-progress caption { text-align:left; font-size:18px; font-weight:bold; padding:16px 0; color:#fff; }
+.tracker-progress .tracker-caption-meta { font-size:14px; font-weight:500; color:#d0d5df; }
 .tracker-progress details summary { cursor:pointer; padding:12px 0; font-weight:bold; }
 .tracker-progress .tracker-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:13px; font-weight:600; border:1px solid transparent; white-space:nowrap; }
 .tracker-progress .tracker-badge.is-reached  { background:#1e6b46; border-color:#37d18b; color:#c9ffe4; }
@@ -50,11 +83,13 @@ sort($trackerMilestones);
 .tracker-progress .tracker-ppg.is-out     { color:#ff8b9c; background:rgba(255,107,129,.12); }
 .tracker-progress .tracker-ppg.is-neutral { color:#dfe4ec; background:rgba(120,129,143,.12); }
 .tracker-progress .tracker-legend { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; }
+.tracker-progress .tracker-row-max th { font-weight:700; }
+.tracker-progress .tracker-max-tag { display:inline-block; margin-left:6px; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:600; background:#404854; color:#d0d5df; text-transform:uppercase; letter-spacing:.04em; vertical-align:middle; }
 </style>
 <section class="panel tracker-progress" aria-label="Season progress and points outlook">
     <div class="tracker-heading">
         <h2>Season Progress</h2>
-        <span class="tracker-phase"><?= $trackerPhase ?> · <?= round($trackerPercent, 1) ?>%</span>
+        <span class="tracker-phase"><?= htmlspecialchars($trackerPhaseBadge) ?></span>
     </div>
     <div class="tracker-metrics">
         <div class="tracker-metric"><span class="tracker-muted">Games played</span><strong><?= $trackerPlayed ?> <small style="font-size:16px">/ <?= $trackerTotalGames ?></small></strong></div>
@@ -72,12 +107,12 @@ sort($trackerMilestones);
         <div class="tracker-metric"><span class="tracker-muted"><?= $trackerRemaining === 0 ? 'Final points' : 'Projected finish' ?></span><strong><?= $trackerProjection === null ? '—' : number_format($trackerProjection, 1) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerMaximum ?></strong></div>
     </div>
-    <p class="tracker-muted">Based on the selected table view. Projection uses current points per game, bounded by possible remaining results; future results and deductions can change it. Remaining points use the highest available result score (<?= max($trackerResultPoints) ?> points per game).</p>
+    <p class="tracker-muted">Based on the selected table view. Projection uses current points per game, bounded by possible remaining results; future results and deductions can change it. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
         <summary>Points target planner</summary>
         <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Points targets">
             <table>
-                <caption>What is needed from the remaining <?= $trackerRemaining ?> games?</caption>
+                <caption>What is needed from the remaining <?= $trackerRemaining ?> games?<?php if ($trackerSeasonMaxPoints > 0): ?> <span class="tracker-caption-meta"><?= $trackerLeagueName ? htmlspecialchars($trackerLeagueName) . ' · ' : '' ?>season max <?= $trackerSeasonMaxPoints ?> pts</span><?php endif; ?></caption>
                 <thead><tr><th scope="col">Target</th><th scope="col">Points needed</th><th scope="col">Required PPG</th><th scope="col">Outlook</th></tr></thead>
                 <tbody>
                 <?php
@@ -94,6 +129,7 @@ sort($trackerMilestones);
                 <?php foreach ($trackerMilestones as $trackerTarget):
                     $trackerNeeded    = max(0, $trackerTarget - $trackerPoints);
                     $trackerReachable = $trackerNeeded <= $trackerAvailable;
+                    $trackerIsSeasonMax = ($trackerTarget === $trackerSeasonMaxPoints);
                     $trackerOutlook   = $trackerNeeded === 0
                         ? 'Target reached'
                         : (!$trackerReachable
@@ -130,8 +166,8 @@ sort($trackerMilestones);
                         }
                     }
                 ?>
-                    <tr class="tracker-row <?= $trackerStyle['class'] ?>">
-                        <th scope="row"><?= $trackerTarget ?> pts</th>
+                    <tr class="tracker-row <?= $trackerStyle['class'] ?><?= $trackerIsSeasonMax ? ' tracker-row-max' : '' ?>">
+                        <th scope="row"><?= $trackerTarget ?> pts<?= $trackerIsSeasonMax ? ' <span class="tracker-max-tag">maximum</span>' : '' ?></th>
                         <td><?= $trackerNeeded ?></td>
                         <td class="tracker-ppg <?= $trackerPpgClass ?>">
                             <span class="tracker-ppg-value"><?= $trackerRequiredPpg === null ? ($trackerNeeded === 0 ? '0.00' : '—') : number_format($trackerRequiredPpg, 2) ?></span>
