@@ -11,7 +11,7 @@ $trackerPercent = min(100, max(0, $trackerPlayed / max(1, $trackerTotalGames) * 
 $trackerPace = $trackerPlayed > 0 ? $trackerPoints / $trackerPlayed : null;
 $trackerProjection = $trackerPace === null ? null : min($trackerMaximum, max($trackerPoints + min($trackerResultPoints) * $trackerRemaining, $trackerPoints + $trackerPace * $trackerRemaining));
 $trackerPhase = $trackerRemaining === 0 ? 'Season complete' : ($trackerPlayed === 0 ? 'Season not started' : ($trackerPlayed < $halfway_point ? 'First half' : ($trackerPlayed === $halfway_point ? 'Halfway reached' : 'Second half')));
-$trackerMilestones = array_unique([10, 20, 30, (int)$full_season_safety_target, (int)$extended_season_safety_target, (int)$guaranteed_season_safety_target, (int)$mathematical_season_safety_target, (int)$top_half_season_safety_target, (int)$european_season_safety_target, (int)$title_season_safety_target, 70, 80]);
+$trackerMilestones = array_unique([5, 10, 15, 20, 25, 30, (int)$full_season_safety_target, (int)$extended_season_safety_target, (int)$guaranteed_season_safety_target, (int)$mathematical_season_safety_target, (int)$top_half_season_safety_target, 55, (int)$european_season_safety_target, 65, (int)$title_season_safety_target, 75, 80, 85, 90, 95, 100, 114]);
 sort($trackerMilestones);
 ?>
 <style>
@@ -30,6 +30,26 @@ sort($trackerMilestones);
 .tracker-progress th,.tracker-progress td { padding:12px; text-align:left; border-bottom:1px solid #4b5362; white-space:nowrap; }
 .tracker-progress caption { text-align:left; font-size:18px; font-weight:bold; padding:16px 0; color:#fff; }
 .tracker-progress details summary { cursor:pointer; padding:12px 0; font-weight:bold; }
+.tracker-progress .tracker-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:13px; font-weight:600; border:1px solid transparent; white-space:nowrap; }
+.tracker-progress .tracker-badge.is-reached  { background:#1e6b46; border-color:#37d18b; color:#c9ffe4; }
+.tracker-progress .tracker-badge.is-on-pace  { background:#1c4f7a; border-color:#54a9ff; color:#d6ecff; }
+.tracker-progress .tracker-badge.is-behind   { background:#7a5a12; border-color:#f5c542; color:#fff3cc; }
+.tracker-progress .tracker-badge.is-out      { background:#6d2230; border-color:#ff6b81; color:#ffd9de; }
+.tracker-progress .tracker-badge.is-neutral  { background:#3a4150; border-color:#78818f; color:#dfe4ec; }
+/* faint row accent, optional */
+.tracker-progress .tracker-row.is-reached th { box-shadow: inset 3px 0 0 #37d18b; }
+.tracker-progress .tracker-row.is-on-pace th { box-shadow: inset 3px 0 0 #54a9ff; }
+.tracker-progress .tracker-row.is-behind th  { box-shadow: inset 3px 0 0 #f5c542; }
+.tracker-progress .tracker-row.is-out th     { box-shadow: inset 3px 0 0 #ff6b81; }
+.tracker-progress .tracker-row.is-neutral th { box-shadow: inset 3px 0 0 #78818f; }
+.tracker-progress .tracker-ppg { white-space:normal; min-width:15em; vertical-align:top; }
+.tracker-progress .tracker-ppg-value { display:block; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+.tracker-progress .tracker-ppg-note { display:block; margin-top:3px; font-size:12px; font-weight:500; line-height:1.35; white-space:normal; opacity:.9; }
+.tracker-progress .tracker-ppg.is-reached { color:#7dffc0; background:rgba(55,209,139,.12); }
+.tracker-progress .tracker-ppg.is-behind  { color:#ffd76b; background:rgba(245,197,66,.12); }
+.tracker-progress .tracker-ppg.is-out     { color:#ff8b9c; background:rgba(255,107,129,.12); }
+.tracker-progress .tracker-ppg.is-neutral { color:#dfe4ec; background:rgba(120,129,143,.12); }
+.tracker-progress .tracker-legend { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; }
 </style>
 <section class="panel tracker-progress" aria-label="Season progress and points outlook">
     <div class="tracker-heading">
@@ -60,15 +80,74 @@ sort($trackerMilestones);
                 <caption>What is needed from the remaining <?= $trackerRemaining ?> games?</caption>
                 <thead><tr><th scope="col">Target</th><th scope="col">Points needed</th><th scope="col">Required PPG</th><th scope="col">Outlook</th></tr></thead>
                 <tbody>
-                <?php foreach ($trackerMilestones as $trackerTarget):
-                    $trackerNeeded = max(0, $trackerTarget - $trackerPoints);
-                    $trackerReachable = $trackerNeeded <= $trackerAvailable;
-                    $trackerOutlook = $trackerNeeded === 0 ? 'Target reached' : (!$trackerReachable ? ($trackerRemaining === 0 ? 'Not reached' : 'Out of reach') : ($trackerPace === null ? 'No games played yet' : ($trackerProjection >= $trackerTarget ? 'On current pace' : 'Higher pace needed')));
+                <?php
+                $trackerOutlookStyles = [
+                    'Target reached'      => ['class' => 'is-reached', 'icon' => '✓'],
+                    'On current pace'     => ['class' => 'is-on-pace', 'icon' => '▲'],
+                    'Higher pace needed'  => ['class' => 'is-behind',  'icon' => '▼'],
+                    'Out of reach'        => ['class' => 'is-out',     'icon' => '✕'],
+                    'Not reached'         => ['class' => 'is-out',     'icon' => '✕'],
+                    'No games played yet' => ['class' => 'is-neutral', 'icon' => '•'],
+                ];
                 ?>
-                    <tr><th scope="row"><?= $trackerTarget ?> pts</th><td><?= $trackerNeeded ?></td><td><?= $trackerNeeded === 0 ? '0.00' : ($trackerRemaining > 0 && $trackerReachable ? number_format($trackerNeeded / $trackerRemaining, 2) : '—') ?></td><td><?= $trackerOutlook ?></td></tr>
+
+                <?php foreach ($trackerMilestones as $trackerTarget):
+                    $trackerNeeded    = max(0, $trackerTarget - $trackerPoints);
+                    $trackerReachable = $trackerNeeded <= $trackerAvailable;
+                    $trackerOutlook   = $trackerNeeded === 0
+                        ? 'Target reached'
+                        : (!$trackerReachable
+                            ? ($trackerRemaining === 0 ? 'Not reached' : 'Out of reach')
+                            : ($trackerPace === null
+                                ? 'No games played yet'
+                                : ($trackerProjection >= $trackerTarget ? 'On current pace' : 'Higher pace needed')));
+                    $trackerStyle = $trackerOutlookStyles[$trackerOutlook] ?? ['class' => 'is-neutral', 'icon' => '•'];
+
+                    // Required points-per-game, its tone, and the full explanatory note.
+                    $trackerRequiredPpg = null;
+                    if ($trackerNeeded === 0) {
+                        $trackerPpgClass = 'is-reached';
+                        $trackerPpgNote  = 'Target already reached';
+                    } elseif (!$trackerReachable || $trackerRemaining === 0) {
+                        $trackerPpgClass = 'is-out';
+                        $trackerPpgNote  = $trackerRemaining === 0
+                            ? 'Season finished, target not reached'
+                            : 'Not achievable from the remaining games';
+                    } else {
+                        $trackerRequiredPpg = $trackerNeeded / $trackerRemaining;
+                        if ($trackerPace === null) {
+                            $trackerPpgClass = 'is-neutral';
+                            $trackerPpgNote  = 'No games played yet';
+                        } elseif ($trackerRequiredPpg <= $trackerPace) {
+                            $trackerPpgClass = 'is-reached';
+                            $trackerPpgNote  = 'At or below current ' . number_format($trackerPace, 2) . ' points per game';
+                        } elseif ($trackerRequiredPpg <= $trackerPace * 1.25) {
+                            $trackerPpgClass = 'is-behind';
+                            $trackerPpgNote  = 'Slightly above current ' . number_format($trackerPace, 2) . ' points per game';
+                        } else {
+                            $trackerPpgClass = 'is-out';
+                            $trackerPpgNote  = 'Well above current ' . number_format($trackerPace, 2) . ' points per game';
+                        }
+                    }
+                ?>
+                    <tr class="tracker-row <?= $trackerStyle['class'] ?>">
+                        <th scope="row"><?= $trackerTarget ?> pts</th>
+                        <td><?= $trackerNeeded ?></td>
+                        <td class="tracker-ppg <?= $trackerPpgClass ?>">
+                            <span class="tracker-ppg-value"><?= $trackerRequiredPpg === null ? ($trackerNeeded === 0 ? '0.00' : '—') : number_format($trackerRequiredPpg, 2) ?></span>
+                            <span class="tracker-ppg-note"><?= htmlspecialchars($trackerPpgNote) ?></span>
+                        </td>
+                        <td><span class="tracker-badge <?= $trackerStyle['class'] ?>"><span aria-hidden="true"><?= $trackerStyle['icon'] ?></span><?= $trackerOutlook ?></span></td>
+                    </tr>
                 <?php endforeach; ?>
                 </tbody>
             </table>
+            <p class="tracker-muted tracker-legend">
+                <span class="tracker-badge is-reached">✓ Reached</span>
+                <span class="tracker-badge is-on-pace">▲ On pace</span>
+                <span class="tracker-badge is-behind">▼ Behind pace</span>
+                <span class="tracker-badge is-out">✕ Unreachable</span>
+            </p>
         </div>
         <p class="tracker-muted">Points milestones are planning targets. They do not guarantee safety, promotion or qualification.</p>
     </details>
