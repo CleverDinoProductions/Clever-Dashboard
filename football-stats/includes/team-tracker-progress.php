@@ -45,9 +45,39 @@ $trackerPhaseBadge = $trackerPhase . ' · ' . round($trackerPercent, 1) . '%';
 if ($trackerLeagueName !== null) {
     $trackerPhaseBadge .= ' · ' . $trackerLeagueName;
 }
+
+// ---- Halfway tracker ------------------------------------------------------
+// Same maths, but the finish line is the halfway point instead of the season.
+$trackerHalfPlayed    = min($trackerPlayed, $halfway_point);
+$trackerHalfRemaining = max(0, $halfway_point - $trackerPlayed);
+$trackerHalfMaxPoints = $halfway_point * $trackerWinPoints;
+$trackerHalfAvailable = $trackerHalfRemaining * $trackerWinPoints;
+$trackerHalfPoints    = min($trackerPoints, $trackerHalfMaxPoints); // capped: points banked after halfway don't count toward it
+$trackerHalfReached   = $trackerPlayed >= $halfway_point;
+$trackerHalfPercent   = min(100, max(0, $trackerPlayed / max(1, $halfway_point) * 100));
+$trackerHalfProjection = $trackerPace === null ? null : $trackerPoints + $trackerPace * $trackerHalfRemaining;
+$trackerHalfPhase = $trackerHalfReached ? 'Halfway reached' : ($trackerPlayed === 0 ? 'Not started' : 'In progress');
+$trackerHalfPhaseBadge = $trackerHalfPhase . ' · ' . round($trackerHalfPercent, 1) . '%';
+if ($trackerLeagueName !== null) {
+    $trackerHalfPhaseBadge .= ' · ' . $trackerLeagueName;
+}
+
+// Halfway milestones: same base list, capped at the halfway maximum, plus that maximum.
+$trackerHalfMilestones = array_values(array_unique(array_filter(
+    $trackerBaseMilestones,
+    function ($trackerMilestone) use ($trackerHalfMaxPoints) {
+        return $trackerMilestone > 0 && $trackerMilestone <= $trackerHalfMaxPoints;
+    }
+)));
+if ($trackerHalfMaxPoints > 0) {
+    $trackerHalfMilestones[] = $trackerHalfMaxPoints;
+}
+$trackerHalfMilestones = array_values(array_unique($trackerHalfMilestones));
+sort($trackerHalfMilestones);
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
+.tracker-progress + .tracker-progress { margin-top:24px; }
 .tracker-progress .tracker-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
 .tracker-progress h2 { margin:0; color:#fff; }
 .tracker-progress .tracker-phase { padding:6px 12px; border-radius:20px; background:#404854; color:#fff; }
@@ -57,6 +87,7 @@ if ($trackerLeagueName !== null) {
 .tracker-progress .tracker-muted { color:#d0d5df; font-size:14px; }
 .tracker-progress .tracker-bar { height:18px; background:#454d5c; border-radius:10px; position:relative; overflow:hidden; }
 .tracker-progress .tracker-fill { height:100%; background:linear-gradient(90deg,#7385ff,#58d5af); }
+.tracker-progress .tracker-fill.is-half { background:linear-gradient(90deg,#ff9f6b,#ffd76b); }
 .tracker-progress .tracker-ticks { display:flex; justify-content:space-between; font-size:12px; color:#d0d5df; margin:8px 0 20px; }
 .tracker-progress table { width:100%; border-collapse:collapse; color:#fff; }
 .tracker-progress th,.tracker-progress td { padding:12px; text-align:left; border-bottom:1px solid #4b5362; white-space:nowrap; }
@@ -186,5 +217,95 @@ if ($trackerLeagueName !== null) {
             </p>
         </div>
         <p class="tracker-muted">Points milestones are planning targets. They do not guarantee safety, promotion or qualification.</p>
+    </details>
+</section>
+
+<section class="panel tracker-progress" aria-label="Halfway progress and points outlook">
+    <div class="tracker-heading">
+        <h2>Halfway Progress</h2>
+        <span class="tracker-phase"><?= htmlspecialchars($trackerHalfPhaseBadge) ?></span>
+    </div>
+    <div class="tracker-metrics">
+        <div class="tracker-metric"><span class="tracker-muted">Games played to halfway</span><strong><?= $trackerHalfPlayed ?> <small style="font-size:16px">/ <?= $halfway_point ?></small></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Games to halfway</span><strong><?= $trackerHalfRemaining ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points available to halfway</span><strong><?= $trackerHalfAvailable ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points at halfway</span><strong><?= $trackerHalfPoints ?></strong></div>
+    </div>
+    <div class="tracker-bar" role="progressbar" aria-label="Games played to halfway" aria-valuemin="0" aria-valuemax="<?= $halfway_point ?>" aria-valuenow="<?= $trackerHalfPlayed ?>" aria-valuetext="<?= $trackerHalfPlayed ?> of <?= $halfway_point ?> games played to halfway">
+        <div class="tracker-fill is-half" style="width:<?= $trackerHalfPercent ?>%"></div>
+    </div>
+    <div class="tracker-ticks"><span>Start · 0</span><span>Halfway · <?= $halfway_point ?></span></div>
+    <div class="tracker-metrics">
+        <div class="tracker-metric"><span class="tracker-muted">Points per game</span><strong><?= $trackerPace === null ? '—' : number_format($trackerPace, 2) ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted"><?= $trackerHalfReached ? 'Points at halfway' : 'Projected at halfway' ?></span><strong><?= $trackerHalfProjection === null ? '—' : number_format($trackerHalfProjection, 1) ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum points at halfway</span><strong><?= $trackerHalfMaxPoints ?></strong></div>
+    </div>
+    <p class="tracker-muted">Same table snapshot, but the finish line is game <?= $halfway_point ?>. Points earned after halfway are capped out of the "points at halfway" figure; projection is not capped. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
+    <details open>
+        <summary>Halfway target planner</summary>
+        <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Halfway points targets">
+            <table>
+                <caption>What is needed from the remaining <?= $trackerHalfRemaining ?> games to reach halfway?<?php if ($trackerHalfMaxPoints > 0): ?> <span class="tracker-caption-meta"><?= $trackerLeagueName ? htmlspecialchars($trackerLeagueName) . ' · ' : '' ?>halfway max <?= $trackerHalfMaxPoints ?> pts</span><?php endif; ?></caption>
+                <thead><tr><th scope="col">Target</th><th scope="col">Points needed</th><th scope="col">Required PPG</th><th scope="col">Outlook</th></tr></thead>
+                <tbody>
+                <?php foreach ($trackerHalfMilestones as $trackerTarget):
+                    $trackerNeeded    = max(0, $trackerTarget - $trackerHalfPoints);
+                    $trackerReachable = $trackerNeeded <= $trackerHalfAvailable;
+                    $trackerIsHalfMax = ($trackerTarget === $trackerHalfMaxPoints);
+                    $trackerOutlook   = $trackerNeeded === 0
+                        ? 'Target reached'
+                        : (!$trackerReachable
+                            ? ($trackerHalfReached ? 'Not reached' : 'Out of reach')
+                            : ($trackerPace === null
+                                ? 'No games played yet'
+                                : ($trackerHalfProjection >= $trackerTarget ? 'On current pace' : 'Higher pace needed')));
+                    $trackerStyle = $trackerOutlookStyles[$trackerOutlook] ?? ['class' => 'is-neutral', 'icon' => '•'];
+
+                    $trackerRequiredPpg = null;
+                    if ($trackerNeeded === 0) {
+                        $trackerPpgClass = 'is-reached';
+                        $trackerPpgNote  = 'Target already reached';
+                    } elseif (!$trackerReachable || $trackerHalfRemaining === 0) {
+                        $trackerPpgClass = 'is-out';
+                        $trackerPpgNote  = $trackerHalfRemaining === 0
+                            ? 'Halfway reached, target not met'
+                            : 'Not achievable from the remaining games to halfway';
+                    } else {
+                        $trackerRequiredPpg = $trackerNeeded / $trackerHalfRemaining;
+                        if ($trackerPace === null) {
+                            $trackerPpgClass = 'is-neutral';
+                            $trackerPpgNote  = 'No games played yet';
+                        } elseif ($trackerRequiredPpg <= $trackerPace) {
+                            $trackerPpgClass = 'is-reached';
+                            $trackerPpgNote  = 'At or below current ' . number_format($trackerPace, 2) . ' points per game';
+                        } elseif ($trackerRequiredPpg <= $trackerPace * 1.25) {
+                            $trackerPpgClass = 'is-behind';
+                            $trackerPpgNote  = 'Slightly above current ' . number_format($trackerPace, 2) . ' points per game';
+                        } else {
+                            $trackerPpgClass = 'is-out';
+                            $trackerPpgNote  = 'Well above current ' . number_format($trackerPace, 2) . ' points per game';
+                        }
+                    }
+                ?>
+                    <tr class="tracker-row <?= $trackerStyle['class'] ?><?= $trackerIsHalfMax ? ' tracker-row-max' : '' ?>">
+                        <th scope="row"><?= $trackerTarget ?> pts<?= $trackerIsHalfMax ? ' <span class="tracker-max-tag">halfway max</span>' : '' ?></th>
+                        <td><?= $trackerNeeded ?></td>
+                        <td class="tracker-ppg <?= $trackerPpgClass ?>">
+                            <span class="tracker-ppg-value"><?= $trackerRequiredPpg === null ? ($trackerNeeded === 0 ? '0.00' : '—') : number_format($trackerRequiredPpg, 2) ?></span>
+                            <span class="tracker-ppg-note"><?= htmlspecialchars($trackerPpgNote) ?></span>
+                        </td>
+                        <td><span class="tracker-badge <?= $trackerStyle['class'] ?>"><span aria-hidden="true"><?= $trackerStyle['icon'] ?></span><?= $trackerOutlook ?></span></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <p class="tracker-muted tracker-legend">
+                <span class="tracker-badge is-reached">✓ Reached</span>
+                <span class="tracker-badge is-on-pace">▲ On pace</span>
+                <span class="tracker-badge is-behind">▼ Behind pace</span>
+                <span class="tracker-badge is-out">✕ Unreachable</span>
+            </p>
+        </div>
+        <p class="tracker-muted">Halfway targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
     </details>
 </section>
