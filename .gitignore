@@ -11,3 +11,7 @@ data/*.sqlite3-wal
 
 youtube-dashboard/fetch-settings.json
 youtube-dashboard/.fetch.lock
+youtube-dashboard.sqlite3
+youtube-dashboard/youtube-dashboard.sqlite3-shm
+youtube-dashboard/youtube-dashboard.sqlite3-wal
+youtube-dashboard/youtube-dashboard.sqlite3Zone.Identifier
