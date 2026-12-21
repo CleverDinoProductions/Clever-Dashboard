@@ -74,6 +74,13 @@ if ($trackerHalfMaxPoints > 0) {
 }
 $trackerHalfMilestones = array_values(array_unique($trackerHalfMilestones));
 sort($trackerHalfMilestones);
+
+// Maximum achievable from current points: current points plus every remaining game won.
+// Halfway variant only counts games up to the halfway line, so it caps at the halfway ceiling.
+$trackerMaxAchievable = $trackerPoints + $trackerAvailable;
+$trackerHalfMaxAchievable = $trackerHalfReached
+    ? $trackerHalfMaxPoints
+    : $trackerPoints + $trackerHalfAvailable;
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
@@ -137,6 +144,7 @@ sort($trackerHalfMilestones);
         <div class="tracker-metric"><span class="tracker-muted">Points per game</span><strong><?= $trackerPace === null ? '—' : number_format($trackerPace, 2) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted"><?= $trackerRemaining === 0 ? 'Final points' : 'Projected finish' ?></span><strong><?= $trackerProjection === null ? '—' : number_format($trackerProjection, 1) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerMaximum ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerMaxAchievable ?></strong></div>
     </div>
     <p class="tracker-muted">Based on the selected table view. Projection uses current points per game, bounded by possible remaining results; future results and deductions can change it. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
@@ -238,7 +246,8 @@ sort($trackerHalfMilestones);
     <div class="tracker-metrics">
         <div class="tracker-metric"><span class="tracker-muted">Points per game</span><strong><?= $trackerPace === null ? '—' : number_format($trackerPace, 2) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted"><?= $trackerHalfReached ? 'Points at halfway' : 'Projected at halfway' ?></span><strong><?= $trackerHalfProjection === null ? '—' : number_format($trackerHalfProjection, 1) ?></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted">Maximum points at halfway</span><strong><?= $trackerHalfMaxPoints ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerHalfMaxPoints ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerHalfMaxAchievable ?></strong></div>
     </div>
     <p class="tracker-muted">Same table snapshot, but the finish line is game <?= $halfway_point ?>. Points earned after halfway are capped out of the "points at halfway" figure; projection is not capped. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
