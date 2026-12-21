@@ -8,6 +8,7 @@ $trackerPoints = (int)$team['points'];
 $trackerResultPoints = $trackerScoring ?? ['win' => 3, 'draw' => 1, 'loss' => 0];
 $trackerWinPoints = max($trackerResultPoints);
 $trackerAvailable = $trackerRemaining * $trackerWinPoints;
+$trackerMaxPoints = $trackerTotalGames * $trackerWinPoints;
 $trackerMaximum = $trackerPoints + $trackerAvailable;
 $trackerPercent = min(100, max(0, $trackerPlayed / max(1, $trackerTotalGames) * 100));
 $trackerPace = $trackerPlayed > 0 ? $trackerPoints / $trackerPlayed : null;
@@ -143,7 +144,7 @@ $trackerHalfMaxAchievable = $trackerHalfReached
     <div class="tracker-metrics">
         <div class="tracker-metric"><span class="tracker-muted">Points per game</span><strong><?= $trackerPace === null ? '—' : number_format($trackerPace, 2) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted"><?= $trackerRemaining === 0 ? 'Final points' : 'Projected finish' ?></span><strong><?= $trackerProjection === null ? '—' : number_format($trackerProjection, 1) ?></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerMaximum ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerMaxPoints ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerMaxAchievable ?></strong></div>
     </div>
     <p class="tracker-muted">Based on the selected table view. Projection uses current points per game, bounded by possible remaining results; future results and deductions can change it. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
