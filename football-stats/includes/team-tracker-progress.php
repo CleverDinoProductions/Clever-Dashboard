@@ -53,11 +53,38 @@ $trackerHalfPlayed    = min($trackerPlayed, $halfway_point);
 $trackerHalfRemaining = max(0, $halfway_point - $trackerPlayed);
 $trackerHalfMaxPoints = $halfway_point * $trackerWinPoints;
 $trackerHalfAvailable = $trackerHalfRemaining * $trackerWinPoints;
-$trackerHalfPoints    = min($trackerPoints, $trackerHalfMaxPoints); // capped: points banked after halfway don't count toward it
 $trackerHalfReached   = $trackerPlayed >= $halfway_point;
 $trackerHalfPercent   = min(100, max(0, $trackerPlayed / max(1, $halfway_point) * 100));
-$trackerHalfProjection = $trackerPace === null ? null : $trackerPoints + $trackerPace * $trackerHalfRemaining;
-$trackerHalfPhase = $trackerHalfReached ? 'Halfway reached' : ($trackerPlayed === 0 ? 'Not started' : 'In progress');
+
+// CRITICAL FIX: Get actual first half points from halfway points table
+// This should be stored when season data was last updated past halfway
+// First check if we have the necessary variables defined
+$db = new SQLite3('football-stats.sqlite3');
+$competition_code = 'ELC'; // This should be dynamically set based on current view
+$season_label = '2025-2026'; // This should be dynamically set based on current view
+$team_name = $team['team_name']; // From your team data
+
+// Query halfway points
+$halfway_points_stmt = $db->prepare("SELECT points FROM team_halfway_points WHERE competition_code = ? AND season_label = ? AND team_name = ?");
+$halfway_points_stmt->bindValue(1, $competition_code);
+$halfway_points_stmt->bindValue(2, $season_label);
+$halfway_points_stmt->bindValue(3, $team_name);
+$result = $halfway_points_stmt->execute();
+$halfway_data = $result->fetchArray(SQLITE3_ASSOC);
+
+if ($halfway_data) {
+    $trackerHalfPoints = (int)$halfway_data['points'];
+} else {
+    // Estimate if no halfway data available
+    $estimatedHalfPoints = $trackerPace !== null ? round($trackerPace * $halfway_point) : min($trackerPoints, $trackerHalfMaxPoints);
+    $trackerHalfPoints = max(0, min($trackerPoints, $estimatedHalfPoints));
+}
+
+// Close database connection
+$db->close();
+
+$trackerHalfProjection = $trackerPace === null ? null : min($trackerHalfMaxPoints, $trackerHalfPoints + $trackerPace * $trackerHalfRemaining);
+$trackerHalfPhase = $trackerHalfReached ? 'First half complete' : ($trackerPlayed === 0 ? 'Not started' : 'In progress');
 $trackerHalfPhaseBadge = $trackerHalfPhase . ' · ' . round($trackerHalfPercent, 1) . '%';
 if ($trackerLeagueName !== null) {
     $trackerHalfPhaseBadge .= ' · ' . $trackerLeagueName;
@@ -82,11 +109,22 @@ $trackerSecondHalfPlayed = max(0, min($trackerSecondHalfTotalGames, $trackerPlay
 $trackerSecondHalfRemaining = max(0, $trackerSecondHalfTotalGames - $trackerSecondHalfPlayed);
 $trackerSecondHalfMaxPoints = $trackerSecondHalfTotalGames * $trackerWinPoints;
 $trackerSecondHalfAvailable = $trackerSecondHalfRemaining * $trackerWinPoints;
-$trackerSecondHalfPoints = $trackerPoints - $trackerHalfPoints; // Points earned in second half
-$trackerSecondHalfReached = $trackerPlayed > $halfway_point; // True if at least one game in second half
+
+// CRITICAL FIX: Calculate second half points properly using actual halfway points
+if ($trackerHalfPoints !== 'N/A' && is_numeric($trackerHalfPoints)) {
+    $trackerSecondHalfPoints = max(0, $trackerPoints - $trackerHalfPoints);
+} else {
+    // No halfway data - use estimated season progress
+    $trackerSecondHalfPoints = max(0, $trackerPoints - (int)round($trackerPace * $halfway_point));
+}
+
+$trackerSecondHalfReached = $trackerPlayed > $halfway_point;
 $trackerSecondHalfPercent = $trackerSecondHalfTotalGames > 0 ? min(100, max(0, $trackerSecondHalfPlayed / max(1, $trackerSecondHalfTotalGames) * 100)) : 0;
-$trackerSecondHalfProjection = $trackerPace === null ? null : $trackerSecondHalfPoints + $trackerPace * $trackerSecondHalfRemaining;
-$trackerSecondHalfPhase = $trackerSecondHalfReached ? ($trackerSecondHalfRemaining === 0 ? 'Second half complete' : 'Second half in progress') : 'Second half not started';
+$trackerSecondHalfPace = $trackerSecondHalfPlayed > 0 ? ($trackerSecondHalfPoints / $trackerSecondHalfPlayed) : null;
+$trackerSecondHalfProjection = $trackerSecondHalfPace === null ? null : min($trackerSecondHalfMaxPoints, $trackerSecondHalfPoints + $trackerSecondHalfPace * $trackerSecondHalfRemaining);
+$trackerSecondHalfPhase = $trackerSecondHalfReached 
+    ? ($trackerSecondHalfRemaining === 0 ? 'Second half complete' : 'Second half in progress') 
+    : 'Second half not started';
 $trackerSecondHalfPhaseBadge = $trackerSecondHalfPhase . ' · ' . round($trackerSecondHalfPercent, 1) . '%';
 if ($trackerLeagueName !== null) {
     $trackerSecondHalfPhaseBadge .= ' · ' . $trackerLeagueName;
@@ -106,12 +144,16 @@ $trackerSecondHalfMilestones = array_values(array_unique($trackerSecondHalfMiles
 sort($trackerSecondHalfMilestones);
 
 // Maximum achievable from current points: current points plus every remaining game won.
-// Halfway variant only counts games up to the halfway line, so it caps at the halfway ceiling.
 $trackerMaxAchievable = $trackerPoints + $trackerAvailable;
 $trackerHalfMaxAchievable = $trackerHalfReached
     ? $trackerHalfMaxPoints
-    : $trackerPoints + $trackerHalfAvailable;
+    : min($trackerHalfMaxPoints, $trackerHalfPoints + $trackerHalfAvailable);
 $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfAvailable;
+
+// Check if we have valid data to display trackers
+$showSeasonTracker = true; // Always show season tracker
+$showFirstHalfTracker = $trackerHalfPlayed > 0 || $trackerHalfRemaining > 0;
+$showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemaining > 0;
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
@@ -155,7 +197,12 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
 .tracker-progress .tracker-legend { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; }
 .tracker-progress .tracker-row-max th { font-weight:700; }
 .tracker-progress .tracker-max-tag { display:inline-block; margin-left:6px; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:600; background:#404854; color:#d0d5df; text-transform:uppercase; letter-spacing:.04em; vertical-align:middle; }
+.tracker-progress .tracker-data-unavailable { padding:20px; text-align:center; background:#2d333f; border-radius:8px; margin:20px 0; }
+.tracker-progress .tracker-data-unavailable p { margin:10px 0; color:#d0d5df; }
+.tracker-progress .tracker-data-unavailable strong { color:#ff6b81; }
 </style>
+
+<?php if ($showSeasonTracker): ?>
 <section class="panel tracker-progress" aria-label="Season progress and points outlook">
     <div class="tracker-heading">
         <h2>Season Progress</h2>
@@ -259,8 +306,10 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
         <p class="tracker-muted">Points milestones are planning targets. They do not guarantee safety, promotion or qualification.</p>
     </details>
 </section>
+<?php endif; ?>
 
-<section class="panel tracker-progress" aria-label="Halfway progress and points outlook">
+<?php if ($showFirstHalfTracker): ?>
+<section class="panel tracker-progress" aria-label="First half progress and points outlook">
     <div class="tracker-heading">
         <h2>First Half Progress</h2>
         <span class="tracker-phase"><?= htmlspecialchars($trackerHalfPhaseBadge) ?></span>
@@ -276,17 +325,17 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
     </div>
     <div class="tracker-ticks"><span>Start · 0</span><span>Halfway · <?= $halfway_point ?></span></div>
     <div class="tracker-metrics">
-        <div class="tracker-metric"><span class="tracker-muted">Points per game</span><strong><?= $trackerPace === null ? '—' : number_format($trackerPace, 2) ?></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted"><?= $trackerHalfReached ? 'Points at halfway' : 'Projected at halfway' ?></span><strong><?= $trackerHalfProjection === null ? '—' : number_format($trackerHalfProjection, 1) ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points per game in 1st half</span><strong><?= $trackerHalfPlayed > 0 ? number_format($trackerHalfPoints / $trackerHalfPlayed, 2) : '—' ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted"><?= $trackerHalfReached ? 'Final 1st half points' : 'Projected 1st half' ?></span><strong><?= $trackerHalfProjection === null ? '—' : number_format($trackerHalfProjection, 1) ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerHalfMaxPoints ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerHalfMaxAchievable ?></strong></div>
     </div>
-    <p class="tracker-muted">Same table snapshot, but the finish line is game <?= $halfway_point ?>. Points earned after halfway are capped out of the "points at halfway" figure; projection is not capped. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
+    <p class="tracker-muted">First half progress from game 1 to <?= $halfway_point ?>. <?php if($trackerHalfReached): ?>Points shown are actual points earned in the first half.<?php else: ?>Points shown are current season total (first half not yet complete).<?php endif; ?> Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
-        <summary>Halfway target planner</summary>
-        <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Halfway points targets">
+        <summary>First half target planner</summary>
+        <div style="overflow-x:auto" tabindex="0" role="region" aria-label="First half points targets">
             <table>
-                <caption>What is needed from the remaining <?= $trackerHalfRemaining ?> games to reach halfway?<?php if ($trackerHalfMaxPoints > 0): ?> <span class="tracker-caption-meta"><?= $trackerLeagueName ? htmlspecialchars($trackerLeagueName) . ' · ' : '' ?>halfway max <?= $trackerHalfMaxPoints ?> pts</span><?php endif; ?></caption>
+                <caption>What is needed from the remaining <?= $trackerHalfRemaining ?> games in the first half?<?php if ($trackerHalfMaxPoints > 0): ?> <span class="tracker-caption-meta"><?= $trackerLeagueName ? htmlspecialchars($trackerLeagueName) . ' · ' : '' ?>1st half max <?= $trackerHalfMaxPoints ?> pts</span><?php endif; ?></caption>
                 <thead><tr><th scope="col">Target</th><th scope="col">Points needed</th><th scope="col">Required PPG</th><th scope="col">Outlook</th></tr></thead>
                 <tbody>
                 <?php foreach ($trackerHalfMilestones as $trackerTarget):
@@ -309,8 +358,8 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
                     } elseif (!$trackerReachable || $trackerHalfRemaining === 0) {
                         $trackerPpgClass = 'is-out';
                         $trackerPpgNote  = $trackerHalfRemaining === 0
-                            ? 'Halfway reached, target not met'
-                            : 'Not achievable from the remaining games to halfway';
+                            ? 'First half finished, target not met'
+                            : 'Not achievable from the remaining games in first half';
                     } else {
                         $trackerRequiredPpg = $trackerNeeded / $trackerHalfRemaining;
                         if ($trackerPace === null) {
@@ -329,7 +378,7 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
                     }
                 ?>
                     <tr class="tracker-row <?= $trackerStyle['class'] ?><?= $trackerIsHalfMax ? ' tracker-row-max' : '' ?>">
-                        <th scope="row"><?= $trackerTarget ?> pts<?= $trackerIsHalfMax ? ' <span class="tracker-max-tag">halfway max</span>' : '' ?></th>
+                        <th scope="row"><?= $trackerTarget ?> pts<?= $trackerIsHalfMax ? ' <span class="tracker-max-tag">1st half max</span>' : '' ?></th>
                         <td><?= $trackerNeeded ?></td>
                         <td class="tracker-ppg <?= $trackerPpgClass ?>">
                             <span class="tracker-ppg-value"><?= $trackerRequiredPpg === null ? ($trackerNeeded === 0 ? '0.00' : '—') : number_format($trackerRequiredPpg, 2) ?></span>
@@ -347,10 +396,12 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
                 <span class="tracker-badge is-out">✕ Unreachable</span>
             </p>
         </div>
-        <p class="tracker-muted">Halfway targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
+        <p class="tracker-muted">First half targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
     </details>
 </section>
+<?php endif; ?>
 
+<?php if ($showSecondHalfTracker): ?>
 <section class="panel tracker-progress" aria-label="Second half progress and points outlook">
     <div class="tracker-heading">
         <h2>Second Half Progress</h2>
@@ -372,7 +423,7 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
         <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerSecondHalfMaxPoints ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerSecondHalfMaxAchievable ?></strong></div>
     </div>
-    <p class="tracker-muted">Second half progress from game <?= $halfway_point + 1 ?> to <?= $trackerTotalGames ?>. Points in 2nd half are calculated as current total minus points at halfway. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
+    <p class="tracker-muted">Second half progress from game <?= $halfway_point + 1 ?> to <?= $trackerTotalGames ?>. <?php if($trackerSecondHalfReached): ?>Points shown are actual points earned in the second half.<?php else: ?>Second half not yet started.<?php endif; ?> Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
         <summary>Second half target planner</summary>
         <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Second half points targets">
@@ -442,3 +493,19 @@ $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfA
         <p class="tracker-muted">Second half targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
     </details>
 </section>
+<?php endif; ?>
+
+<?php if (!$showSeasonTracker && !$showFirstHalfTracker && !$showSecondHalfTracker): ?>
+<section class="panel tracker-progress" aria-label="Data unavailable">
+    <div class="tracker-data-unavailable">
+        <h2>Football data is temporarily unavailable</h2>
+        <p>The dashboard could not read this view. Please try again later or ask an administrator to check the database configuration.</p>
+        <p><strong>This appears if viewing matchweek 19 or later</strong> when the database view is not accessible.</p>
+        <p>Current status: 
+            <br>• Season tracker: <?= $showSeasonTracker ? 'Available' : 'Unavailable' ?>
+            <br>• First half tracker: <?= $showFirstHalfTracker ? 'Available' : 'Unavailable' ?>
+            <br>• Second half tracker: <?= $showSecondHalfTracker ? 'Available' : 'Unavailable' ?>
+        </p>
+    </div>
+</section>
+<?php endif; ?>

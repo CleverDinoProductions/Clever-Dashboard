@@ -38,6 +38,7 @@ $tables = [
     "league_table_snapshots_by_date" => "competition_code TEXT, season_label TEXT, snapshot_date TEXT, team_crest TEXT, team_name TEXT, position INTEGER, played INTEGER, won INTEGER, drawn INTEGER, lost INTEGER, gf INTEGER, ga INTEGER, gd INTEGER, points INTEGER, source_updated_at INTEGER, archived_at INTEGER, competition_name TEXT, PRIMARY KEY (competition_code, season_label, snapshot_date, team_name)",
     "points_deductions" => "competition_code TEXT NOT NULL, season_label TEXT NOT NULL, team_name TEXT NOT NULL, points INTEGER NOT NULL CHECK (points > 0), reason TEXT NOT NULL DEFAULT '', PRIMARY KEY (competition_code, season_label, team_name, reason)",
     "live_table_metadata" => "competition_code TEXT PRIMARY KEY, live_table_name TEXT NOT NULL, season_label TEXT NOT NULL, matchweek INTEGER NOT NULL, updated_at INTEGER NOT NULL",
+    "team_halfway_points" => "competition_code TEXT NOT NULL, season_label TEXT NOT NULL, team_name TEXT NOT NULL, points INTEGER NOT NULL, snapshot_date TEXT, matchweek INTEGER DEFAULT 19, source_updated_at INTEGER, PRIMARY KEY (competition_code, season_label, team_name)",
 ];
 
 foreach (clever_regional_competitions() as $regional) {
@@ -47,11 +48,18 @@ foreach (clever_regional_competitions() as $regional) {
 foreach ($tables as $name => $schema) {
     $db->exec("CREATE TABLE IF NOT EXISTS $name ($schema)");
 }
-$db->exec("INSERT OR IGNORE INTO points_deductions (competition_code, season_label, team_name, points, reason) VALUES ('ELC', '2025-2026', 'Sheffield Wednesday', 18, 'Administration and EFL financial-rule breaches')");
-$db->exec("INSERT OR IGNORE INTO points_deductions (competition_code, season_label, team_name, points, reason) VALUES ('ELC', '2025-2026', 'Leicester City', 6, 'Administration and EFL financial-rule breaches')");
-$db->exec("INSERT OR IGNORE INTO points_deductions (competition_code, season_label, team_name, points, reason) VALUES ('ELC', '2025-2026', 'West Bromwich Albion', 2, 'Administration and EFL financial-rule breaches')");
-$db->exec("INSERT OR IGNORE INTO points_deductions (competition_code, season_label, team_name, points, reason) VALUES ('ELC', '2026-2027', 'Southampton', 4, 'EFL rules breach (SpyGate)')");
 
+// Add default points deductions
+$default_deductions = [
+    ['ELC', '2025-2026', 'Sheffield Wednesday', 18, 'Administration and EFL financial-rule breaches'],
+    ['ELC', '2025-2026', 'Leicester City', 6, 'Administration and EFL financial-rule breaches'],
+    ['ELC', '2025-2026', 'West Bromwich Albion', 2, 'Administration and EFL financial-rule breaches'],
+    ['ELC', '2026-2027', 'Southampton', 4, 'EFL rules breach (SpyGate)'],
+];
+
+foreach ($default_deductions as $deduction) {
+    $db->exec("INSERT OR IGNORE INTO points_deductions (competition_code, season_label, team_name, points, reason) VALUES ('{$deduction[0]}', '{$deduction[1]}', '{$deduction[2]}', {$deduction[3]}, '{$deduction[4]}')");
+}
 
 // Migrate existing tables
 $migrate = [
@@ -119,6 +127,50 @@ $sort_league_table = function(array $a, array $b, string $a_name, string $b_name
     // 4. Alphabetical fallback (Ascending) for stable ordering
     return strcasecmp($a_name, $b_name);
 };
+
+/**
+ * Backfill halfway points for existing seasons from snapshots
+ */
+function backfill_halfway_points($db) {
+    echo "\n🔍 Backfilling halfway points from existing snapshots...\n";
+    
+    // For each competition and season, get the MW19 snapshot
+    $seasons = $db->query("
+        SELECT DISTINCT competition_code, season_label 
+        FROM league_table_snapshots 
+        WHERE matchweek = 19
+    ");
+    
+    $count = 0;
+    while ($season = $seasons->fetchArray(SQLITE3_ASSOC)) {
+        $code = $season['competition_code'];
+        $label = $season['season_label'];
+        
+        // Get all teams' points at MW19
+        $teams = $db->query("
+            SELECT team_name, points 
+            FROM league_table_snapshots 
+            WHERE competition_code = '{$code}' 
+              AND season_label = '{$label}' 
+              AND matchweek = 19
+        ");
+        
+        $stmt = $db->prepare("INSERT OR REPLACE INTO team_halfway_points (competition_code, season_label, team_name, points, matchweek, source_updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+        
+        while ($team = $teams->fetchArray(SQLITE3_ASSOC)) {
+            $stmt->bindValue(1, $code);
+            $stmt->bindValue(2, $label);
+            $stmt->bindValue(3, $team['team_name']);
+            $stmt->bindValue(4, $team['points']);
+            $stmt->bindValue(5, 19);
+            $stmt->bindValue(6, time() * 1000);
+            $stmt->execute();
+            $count++;
+        }
+    }
+    
+    echo "✅ Backfilled $count halfway point records\n";
+}
 
 // --- 2. Core League Processing ---
 
@@ -220,6 +272,9 @@ function sync_league($db, $BASE_URL, $code, $id) {
             }
         }
 
+        // Prepare statement for storing halfway points
+        $halfway_stmt = $db->prepare("INSERT OR REPLACE INTO team_halfway_points (competition_code, season_label, team_name, points, matchweek, source_updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+
         foreach ($fixtures['events'] as $e) {
             if (!empty($e['strHomeTeamBadge'])) $crest_map[$e['strHomeTeam']] = $e['strHomeTeamBadge'];
             if (!empty($e['strAwayTeamBadge'])) $crest_map[$e['strAwayTeam']] = $e['strAwayTeamBadge'];
@@ -300,6 +355,20 @@ function sync_league($db, $BASE_URL, $code, $id) {
                 foreach ($vals as $i => $v) $s_ins->bindValue($i+1, $v);
                 $s_ins->execute();
             }
+
+            // Store halfway points at MW19
+            if ($mw == 19) {
+                foreach ($temp_table as $name => $s) {
+                    $halfway_stmt->bindValue(1, $code);
+                    $halfway_stmt->bindValue(2, $season);
+                    $halfway_stmt->bindValue(3, $name);
+                    $halfway_stmt->bindValue(4, $s['pts']);
+                    $halfway_stmt->bindValue(5, $mw);
+                    $halfway_stmt->bindValue(6, $timestamp);
+                    $halfway_stmt->execute();
+                }
+                echo "  [Halfway points stored at MW19 for $season]\n";
+            }
         }
 
         // --- Date-ordered snapshots ---
@@ -370,5 +439,8 @@ foreach (clever_regional_competitions() as $regional) {
 foreach ($leagues as $code => $id) {
     sync_league($db, $BASE_URL, $code, $id);
 }
+
+// Backfill existing data
+backfill_halfway_points($db);
 
 echo "\n🏁 Optimized Sync Complete.\n";
