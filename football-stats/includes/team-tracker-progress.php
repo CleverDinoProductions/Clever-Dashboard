@@ -76,12 +76,42 @@ if ($trackerHalfMaxPoints > 0) {
 $trackerHalfMilestones = array_values(array_unique($trackerHalfMilestones));
 sort($trackerHalfMilestones);
 
+// ---- Second Half tracker --------------------------------------------------
+$trackerSecondHalfTotalGames = $trackerTotalGames - $halfway_point;
+$trackerSecondHalfPlayed = max(0, min($trackerSecondHalfTotalGames, $trackerPlayed - $halfway_point));
+$trackerSecondHalfRemaining = max(0, $trackerSecondHalfTotalGames - $trackerSecondHalfPlayed);
+$trackerSecondHalfMaxPoints = $trackerSecondHalfTotalGames * $trackerWinPoints;
+$trackerSecondHalfAvailable = $trackerSecondHalfRemaining * $trackerWinPoints;
+$trackerSecondHalfPoints = $trackerPoints - $trackerHalfPoints; // Points earned in second half
+$trackerSecondHalfReached = $trackerPlayed > $halfway_point; // True if at least one game in second half
+$trackerSecondHalfPercent = $trackerSecondHalfTotalGames > 0 ? min(100, max(0, $trackerSecondHalfPlayed / max(1, $trackerSecondHalfTotalGames) * 100)) : 0;
+$trackerSecondHalfProjection = $trackerPace === null ? null : $trackerSecondHalfPoints + $trackerPace * $trackerSecondHalfRemaining;
+$trackerSecondHalfPhase = $trackerSecondHalfReached ? ($trackerSecondHalfRemaining === 0 ? 'Second half complete' : 'Second half in progress') : 'Second half not started';
+$trackerSecondHalfPhaseBadge = $trackerSecondHalfPhase . ' · ' . round($trackerSecondHalfPercent, 1) . '%';
+if ($trackerLeagueName !== null) {
+    $trackerSecondHalfPhaseBadge .= ' · ' . $trackerLeagueName;
+}
+
+// Second half milestones: same base list, capped at second half maximum
+$trackerSecondHalfMilestones = array_values(array_unique(array_filter(
+    $trackerBaseMilestones,
+    function ($trackerMilestone) use ($trackerSecondHalfMaxPoints) {
+        return $trackerMilestone > 0 && $trackerMilestone <= $trackerSecondHalfMaxPoints;
+    }
+)));
+if ($trackerSecondHalfMaxPoints > 0) {
+    $trackerSecondHalfMilestones[] = $trackerSecondHalfMaxPoints;
+}
+$trackerSecondHalfMilestones = array_values(array_unique($trackerSecondHalfMilestones));
+sort($trackerSecondHalfMilestones);
+
 // Maximum achievable from current points: current points plus every remaining game won.
 // Halfway variant only counts games up to the halfway line, so it caps at the halfway ceiling.
 $trackerMaxAchievable = $trackerPoints + $trackerAvailable;
 $trackerHalfMaxAchievable = $trackerHalfReached
     ? $trackerHalfMaxPoints
     : $trackerPoints + $trackerHalfAvailable;
+$trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfAvailable;
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
@@ -96,6 +126,7 @@ $trackerHalfMaxAchievable = $trackerHalfReached
 .tracker-progress .tracker-bar { height:18px; background:#454d5c; border-radius:10px; position:relative; overflow:hidden; }
 .tracker-progress .tracker-fill { height:100%; background:linear-gradient(90deg,#7385ff,#58d5af); }
 .tracker-progress .tracker-fill.is-half { background:linear-gradient(90deg,#ff9f6b,#ffd76b); }
+.tracker-progress .tracker-fill.is-second-half { background:linear-gradient(90deg,#a855f7,#ec4899); }
 .tracker-progress .tracker-ticks { display:flex; justify-content:space-between; font-size:12px; color:#d0d5df; margin:8px 0 20px; }
 .tracker-progress table { width:100%; border-collapse:collapse; color:#fff; }
 .tracker-progress th,.tracker-progress td { padding:12px; text-align:left; border-bottom:1px solid #4b5362; white-space:nowrap; }
@@ -231,14 +262,14 @@ $trackerHalfMaxAchievable = $trackerHalfReached
 
 <section class="panel tracker-progress" aria-label="Halfway progress and points outlook">
     <div class="tracker-heading">
-        <h2>Halfway Progress</h2>
+        <h2>First Half Progress</h2>
         <span class="tracker-phase"><?= htmlspecialchars($trackerHalfPhaseBadge) ?></span>
     </div>
     <div class="tracker-metrics">
-        <div class="tracker-metric"><span class="tracker-muted">Games played to halfway</span><strong><?= $trackerHalfPlayed ?> <small style="font-size:16px">/ <?= $halfway_point ?></small></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted">Games to halfway</span><strong><?= $trackerHalfRemaining ?></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted">Points available to halfway</span><strong><?= $trackerHalfAvailable ?></strong></div>
-        <div class="tracker-metric"><span class="tracker-muted">Points at halfway</span><strong><?= $trackerHalfPoints ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Games played in 1st half</span><strong><?= $trackerHalfPlayed ?> <small style="font-size:16px">/ <?= $halfway_point ?></small></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Games remaining in 1st half</span><strong><?= $trackerHalfRemaining ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points available in 1st half</span><strong><?= $trackerHalfAvailable ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points in 1st half</span><strong><?= $trackerHalfPoints ?></strong></div>
     </div>
     <div class="tracker-bar" role="progressbar" aria-label="Games played to halfway" aria-valuemin="0" aria-valuemax="<?= $halfway_point ?>" aria-valuenow="<?= $trackerHalfPlayed ?>" aria-valuetext="<?= $trackerHalfPlayed ?> of <?= $halfway_point ?> games played to halfway">
         <div class="tracker-fill is-half" style="width:<?= $trackerHalfPercent ?>%"></div>
@@ -317,5 +348,97 @@ $trackerHalfMaxAchievable = $trackerHalfReached
             </p>
         </div>
         <p class="tracker-muted">Halfway targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
+    </details>
+</section>
+
+<section class="panel tracker-progress" aria-label="Second half progress and points outlook">
+    <div class="tracker-heading">
+        <h2>Second Half Progress</h2>
+        <span class="tracker-phase"><?= htmlspecialchars($trackerSecondHalfPhaseBadge) ?></span>
+    </div>
+    <div class="tracker-metrics">
+        <div class="tracker-metric"><span class="tracker-muted">Games played in 2nd half</span><strong><?= $trackerSecondHalfPlayed ?> <small style="font-size:16px">/ <?= $trackerSecondHalfTotalGames ?></small></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Games remaining in 2nd half</span><strong><?= $trackerSecondHalfRemaining ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points available in 2nd half</span><strong><?= $trackerSecondHalfAvailable ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Points in 2nd half</span><strong><?= $trackerSecondHalfPoints ?></strong></div>
+    </div>
+    <div class="tracker-bar" role="progressbar" aria-label="Games played in second half" aria-valuemin="0" aria-valuemax="<?= $trackerSecondHalfTotalGames ?>" aria-valuenow="<?= $trackerSecondHalfPlayed ?>" aria-valuetext="<?= $trackerSecondHalfPlayed ?> of <?= $trackerSecondHalfTotalGames ?> games played in second half">
+        <div class="tracker-fill is-second-half" style="width:<?= $trackerSecondHalfPercent ?>%"></div>
+    </div>
+    <div class="tracker-ticks"><span>Halfway · <?= $halfway_point ?></span><span>Finish · <?= $trackerTotalGames ?></span></div>
+    <div class="tracker-metrics">
+        <div class="tracker-metric"><span class="tracker-muted">Points per game in 2nd half</span><strong><?= $trackerSecondHalfPlayed > 0 ? number_format($trackerSecondHalfPoints / $trackerSecondHalfPlayed, 2) : '—' ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted"><?= $trackerSecondHalfRemaining === 0 ? 'Final 2nd half points' : 'Projected 2nd half' ?></span><strong><?= $trackerSecondHalfProjection === null ? '—' : number_format($trackerSecondHalfProjection, 1) ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerSecondHalfMaxPoints ?></strong></div>
+        <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerSecondHalfMaxAchievable ?></strong></div>
+    </div>
+    <p class="tracker-muted">Second half progress from game <?= $halfway_point + 1 ?> to <?= $trackerTotalGames ?>. Points in 2nd half are calculated as current total minus points at halfway. Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
+    <details open>
+        <summary>Second half target planner</summary>
+        <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Second half points targets">
+            <table>
+                <caption>What is needed from the remaining <?= $trackerSecondHalfRemaining ?> games in the second half?<?php if ($trackerSecondHalfMaxPoints > 0): ?> <span class="tracker-caption-meta"><?= $trackerLeagueName ? htmlspecialchars($trackerLeagueName) . ' · ' : '' ?>2nd half max <?= $trackerSecondHalfMaxPoints ?> pts</span><?php endif; ?></caption>
+                <thead><tr><th scope="col">Target</th><th scope="col">Points needed</th><th scope="col">Required PPG</th><th scope="col">Outlook</th></tr></thead>
+                <tbody>
+                <?php foreach ($trackerSecondHalfMilestones as $trackerTarget):
+                    $trackerNeeded    = max(0, $trackerTarget - $trackerSecondHalfPoints);
+                    $trackerReachable = $trackerNeeded <= $trackerSecondHalfAvailable;
+                    $trackerIsSecondHalfMax = ($trackerTarget === $trackerSecondHalfMaxPoints);
+                    $trackerOutlook   = $trackerNeeded === 0
+                        ? 'Target reached'
+                        : (!$trackerReachable
+                            ? ($trackerSecondHalfRemaining === 0 ? 'Not reached' : 'Out of reach')
+                            : ($trackerSecondHalfPlayed === 0
+                                ? 'No games played yet'
+                                : ($trackerSecondHalfProjection >= $trackerTarget ? 'On current pace' : 'Higher pace needed')));
+                    $trackerStyle = $trackerOutlookStyles[$trackerOutlook] ?? ['class' => 'is-neutral', 'icon' => '•'];
+
+                    $trackerRequiredPpg = null;
+                    if ($trackerNeeded === 0) {
+                        $trackerPpgClass = 'is-reached';
+                        $trackerPpgNote  = 'Target already reached';
+                    } elseif (!$trackerReachable || $trackerSecondHalfRemaining === 0) {
+                        $trackerPpgClass = 'is-out';
+                        $trackerPpgNote  = $trackerSecondHalfRemaining === 0
+                            ? 'Second half finished, target not reached'
+                            : 'Not achievable from the remaining games in second half';
+                    } else {
+                        $trackerRequiredPpg = $trackerNeeded / $trackerSecondHalfRemaining;
+                        $trackerSecondHalfPace = $trackerSecondHalfPlayed > 0 ? $trackerSecondHalfPoints / $trackerSecondHalfPlayed : null;
+                        if ($trackerSecondHalfPace === null) {
+                            $trackerPpgClass = 'is-neutral';
+                            $trackerPpgNote  = 'No games played in second half yet';
+                        } elseif ($trackerRequiredPpg <= $trackerSecondHalfPace) {
+                            $trackerPpgClass = 'is-reached';
+                            $trackerPpgNote  = 'At or below current ' . number_format($trackerSecondHalfPace, 2) . ' points per game in second half';
+                        } elseif ($trackerRequiredPpg <= $trackerSecondHalfPace * 1.25) {
+                            $trackerPpgClass = 'is-behind';
+                            $trackerPpgNote  = 'Slightly above current ' . number_format($trackerSecondHalfPace, 2) . ' points per game in second half';
+                        } else {
+                            $trackerPpgClass = 'is-out';
+                            $trackerPpgNote  = 'Well above current ' . number_format($trackerSecondHalfPace, 2) . ' points per game in second half';
+                        }
+                    }
+                ?>
+                    <tr class="tracker-row <?= $trackerStyle['class'] ?><?= $trackerIsSecondHalfMax ? ' tracker-row-max' : '' ?>">
+                        <th scope="row"><?= $trackerTarget ?> pts<?= $trackerIsSecondHalfMax ? ' <span class="tracker-max-tag">2nd half max</span>' : '' ?></th>
+                        <td><?= $trackerNeeded ?></td>
+                        <td class="tracker-ppg <?= $trackerPpgClass ?>">
+                            <span class="tracker-ppg-value"><?= $trackerRequiredPpg === null ? ($trackerNeeded === 0 ? '0.00' : '—') : number_format($trackerRequiredPpg, 2) ?></span>
+                            <span class="tracker-ppg-note"><?= htmlspecialchars($trackerPpgNote) ?></span>
+                        </td>
+                        <td><span class="tracker-badge <?= $trackerStyle['class'] ?>"><span aria-hidden="true"><?= $trackerStyle['icon'] ?></span><?= $trackerOutlook ?></span></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <p class="tracker-muted tracker-legend">
+                <span class="tracker-badge is-reached">✓ Reached</span>
+                <span class="tracker-badge is-on-pace">▲ On pace</span>
+                <span class="tracker-badge is-behind">▼ Behind pace</span>
+                <span class="tracker-badge is-out">✕ Unreachable</span>
+            </p>
+        </div>
+        <p class="tracker-muted">Second half targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
     </details>
 </section>
