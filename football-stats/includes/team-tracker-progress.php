@@ -94,10 +94,10 @@ if (isset($full_season_safety_target) && $full_season_safety_target > 0) {
     $trackerSeasonTargets[(int)$full_season_safety_target] = 'Safety target';
 }
 if (isset($extended_season_safety_target) && $extended_season_safety_target > 0) {
-    $trackerSeasonTargets[(int)$extended_season_safety_target] = 'Extended safety';
+    $trackerSeasonTargets[(int)$extended_season_safety_target] = 'Extended safety/Lower half';
 }
 if (isset($mathematical_season_safety_target) && $mathematical_season_safety_target > 0) {
-    $trackerSeasonTargets[(int)$mathematical_season_safety_target] = 'Mathematical safety';
+    $trackerSeasonTargets[(int)$mathematical_season_safety_target] = 'Mathematical safety/Midtable';
 }
 if (isset($european_season_safety_target) && $european_season_safety_target > 0) {
     $trackerSeasonTargets[(int)$european_season_safety_target] = 'European target';
