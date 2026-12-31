@@ -9,6 +9,8 @@
  *   L1(4396)  → Third Division before 1992 / First Division (new) 1992-2004
  *   L2(4397)  → Fourth Division before 1992 / Second Division (new) 1992-2004
  * Matches are stored with matchweek (intRound) for all available seasons.
+ * 
+ * HALFWAY POINTS: MW19 for Premier League (38 games), MW23 for other leagues (46 games).
  */
 
 ini_set('display_errors', 1);
@@ -134,38 +136,45 @@ $sort_league_table = function(array $a, array $b, string $a_name, string $b_name
 function backfill_halfway_points($db) {
     echo "\n🔍 Backfilling halfway points from existing snapshots...\n";
     
-    // For each competition and season, get the MW19 snapshot
-    $seasons = $db->query("
-        SELECT DISTINCT competition_code, season_label 
-        FROM league_table_snapshots 
-        WHERE matchweek = 19
-    ");
+    // For each competition, determine the correct halfway matchweek
+    $competitions = $db->query("SELECT DISTINCT competition_code FROM league_table_snapshots");
     
     $count = 0;
-    while ($season = $seasons->fetchArray(SQLITE3_ASSOC)) {
-        $code = $season['competition_code'];
-        $label = $season['season_label'];
+    while ($comp = $competitions->fetchArray(SQLITE3_ASSOC)) {
+        $code = $comp['competition_code'];
+        $halfway_mw = ($code === 'PL') ? 19 : 23; // PL has 38 games, others have 46
         
-        // Get all teams' points at MW19
-        $teams = $db->query("
-            SELECT team_name, points 
+        // Get seasons that have a snapshot at this halfway point
+        $seasons = $db->query("
+            SELECT DISTINCT season_label 
             FROM league_table_snapshots 
-            WHERE competition_code = '{$code}' 
-              AND season_label = '{$label}' 
-              AND matchweek = 19
+            WHERE competition_code = '{$code}' AND matchweek = {$halfway_mw}
         ");
         
-        $stmt = $db->prepare("INSERT OR REPLACE INTO team_halfway_points (competition_code, season_label, team_name, points, matchweek, source_updated_at) VALUES (?, ?, ?, ?, ?, ?)");
-        
-        while ($team = $teams->fetchArray(SQLITE3_ASSOC)) {
-            $stmt->bindValue(1, $code);
-            $stmt->bindValue(2, $label);
-            $stmt->bindValue(3, $team['team_name']);
-            $stmt->bindValue(4, $team['points']);
-            $stmt->bindValue(5, 19);
-            $stmt->bindValue(6, time() * 1000);
-            $stmt->execute();
-            $count++;
+        while ($season = $seasons->fetchArray(SQLITE3_ASSOC)) {
+            $label = $season['season_label'];
+            
+            // Get all teams' points at the halfway matchweek
+            $teams = $db->query("
+                SELECT team_name, points 
+                FROM league_table_snapshots 
+                WHERE competition_code = '{$code}' 
+                  AND season_label = '{$label}' 
+                  AND matchweek = {$halfway_mw}
+            ");
+            
+            $stmt = $db->prepare("INSERT OR REPLACE INTO team_halfway_points (competition_code, season_label, team_name, points, matchweek, source_updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+            
+            while ($team = $teams->fetchArray(SQLITE3_ASSOC)) {
+                $stmt->bindValue(1, $code);
+                $stmt->bindValue(2, $label);
+                $stmt->bindValue(3, $team['team_name']);
+                $stmt->bindValue(4, $team['points']);
+                $stmt->bindValue(5, $halfway_mw);
+                $stmt->bindValue(6, time() * 1000);
+                $stmt->execute();
+                $count++;
+            }
         }
     }
     
@@ -180,6 +189,9 @@ function sync_league($db, $BASE_URL, $code, $id) {
     echo "\n[Syncing $code (ID: $id)]\n";
     $timestamp = round(microtime(true) * 1000);
     $crest_map = [];
+    
+    // Determine halfway matchweek for this competition
+    $halfway_mw = ($code === 'PL') ? 19 : 23; // PL has 38 games, others have 46
     
     // STEP A: Pre-populate crest map from current search
     $teams_json = json_decode(@file_get_contents("{$BASE_URL}search_all_teams.php?l=" . urlencode($code)), true);
@@ -230,13 +242,13 @@ function sync_league($db, $BASE_URL, $code, $id) {
         $check->bindValue(1, $code); $check->bindValue(2, $season);
         $res = $check->execute()->fetchArray(SQLITE3_ASSOC);
 
-        $mw0_check = $db->prepare("SELECT 1 FROM league_table_snapshots WHERE competition_code = ? AND season_label = ? AND matchweek = 0 LIMIT 1");
-        $mw0_check->bindValue(1, $code); $mw0_check->bindValue(2, $season);
-        $has_mw0 = $mw0_check->execute()->fetchArray(SQLITE3_ASSOC) !== false;
+        $halfway_check = $db->prepare("SELECT 1 FROM league_table_snapshots WHERE competition_code = ? AND season_label = ? AND matchweek = ? LIMIT 1");
+        $halfway_check->bindValue(1, $code); $halfway_check->bindValue(2, $season); $halfway_check->bindValue(3, $halfway_mw);
+        $has_halfway = $halfway_check->execute()->fetchArray(SQLITE3_ASSOC) !== false;
 
         $is_current  = ($season === $current_season || $season === $date_based_season);
         $is_historic = $season_year < 1992;
-        if (!$is_current && $res !== false && $has_mw0 && (!empty($res['team_crest']) || $is_historic)) {
+        if (!$is_current && $res !== false && $has_halfway && (!empty($res['team_crest']) || $is_historic)) {
             echo "  -> Season $season [$comp_name]: Cached. Skipping.\n";
             continue;
         }
@@ -356,8 +368,8 @@ function sync_league($db, $BASE_URL, $code, $id) {
                 $s_ins->execute();
             }
 
-            // Store halfway points at MW19
-            if ($mw == 19) {
+            // Store halfway points at the correct matchweek for this competition
+            if ($mw == $halfway_mw) {
                 foreach ($temp_table as $name => $s) {
                     $halfway_stmt->bindValue(1, $code);
                     $halfway_stmt->bindValue(2, $season);
@@ -367,7 +379,7 @@ function sync_league($db, $BASE_URL, $code, $id) {
                     $halfway_stmt->bindValue(6, $timestamp);
                     $halfway_stmt->execute();
                 }
-                echo "  [Halfway points stored at MW19 for $season]\n";
+                echo "  [Halfway points stored at MW{$halfway_mw} for $season]\n";
             }
         }
 
