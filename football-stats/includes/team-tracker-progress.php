@@ -1,10 +1,21 @@
 <?php
 /** Renders played/remaining games and points progress from the selected standings snapshot. */
 // Uses the selected table snapshot, never a separate live-data query.
-$trackerPlayed = max(0, (int)$games_played);
-$trackerTotalGames = (int)$trackerTotalGames;
+
+// ---- Inputs ---------------------------------------------------------------
+$trackerPlayed = max(0, (int)($games_played ?? ($team['played'] ?? 0)));
+$trackerTotalGames = (int)($trackerTotalGames ?? 0);
+
+$halfway_point = (int)($halfway_point ?? 0);
+if ($halfway_point <= 0 && $trackerTotalGames > 0) {
+    $halfway_point = (int)ceil($trackerTotalGames / 2);
+}
+if ($trackerTotalGames <= 0 && $halfway_point > 0) {
+    $trackerTotalGames = (int)$halfway_point * 2;
+}
+
 $trackerRemaining = max(0, $trackerTotalGames - $trackerPlayed);
-$trackerPoints = (int)$team['points'];
+$trackerPoints = (int)($team['points'] ?? 0);
 $trackerResultPoints = $trackerScoring ?? ['win' => 3, 'draw' => 1, 'loss' => 0];
 $trackerWinPoints = max($trackerResultPoints);
 $trackerAvailable = $trackerRemaining * $trackerWinPoints;
@@ -23,7 +34,7 @@ $trackerLeagueProfiles = [
 $trackerLeagueName = $trackerLeagueProfiles[$trackerTotalGames] ?? null;
 $trackerSeasonMaxPoints = $trackerTotalGames * $trackerWinPoints;
 
-$trackerBaseMilestones = [5, 10, 15, 19, 20, 23, 25, 30, 35, (int)$full_season_safety_target, (int)$extended_season_safety_target, (int)$guaranteed_season_safety_target, (int)$mathematical_season_safety_target, (int)$top_half_season_safety_target, 55, (int)$european_season_safety_target, 65, (int)$title_season_safety_target, 75, 80, 85, 90, 95, 100, 105, 110];
+$trackerBaseMilestones = [5, 10, 15, 19, 20, 23, 25, 30, 35, (int)($full_season_safety_target ?? 0), (int)($extended_season_safety_target ?? 0), (int)($guaranteed_season_safety_target ?? 0), (int)($mathematical_season_safety_target ?? 0), (int)($top_half_season_safety_target ?? 0), 55, (int)($european_season_safety_target ?? 0), 65, (int)($title_season_safety_target ?? 0), 75, 80, 85, 90, 95, 100, 105, 110];
 
 if ($trackerSeasonMaxPoints > 0) {
     // Drop any milestone beyond the league's true maximum, then append the maximum itself.
@@ -56,34 +67,283 @@ $trackerHalfAvailable = $trackerHalfRemaining * $trackerWinPoints;
 $trackerHalfReached   = $trackerPlayed >= $halfway_point;
 $trackerHalfPercent   = min(100, max(0, $trackerPlayed / max(1, $halfway_point) * 100));
 
-// CRITICAL FIX: Get actual first half points from halfway points table
-// This should be stored when season data was last updated past halfway
-// First check if we have the necessary variables defined
-$db = new SQLite3('football-stats.sqlite3');
-$competition_code = 'ELC'; // This should be dynamically set based on current view
-$season_label = '2025-2026'; // This should be dynamically set based on current view
-$team_name = $team['team_name']; // From your team data
+// ---- First-half points lookup ---------------------------------------------
+// team_halfway_points schema (confirmed from sqlite_master):
+//   competition_code TEXT NOT NULL
+//   season_label     TEXT NOT NULL
+//   team_name        TEXT NOT NULL
+//   points           INTEGER NOT NULL
+//   snapshot_date    TEXT
+//   matchweek        INTEGER
+//   source_updated_at INTEGER
+//   PRIMARY KEY (competition_code, season_label, team_name)
+//
+// The view has not been passing $competition_code / $season_label, so the old
+// query bound NULLs, matched no rows, and (int)$halfway_data['points'] silently
+// became 0 (1st half 0, 2nd half = full season total). Below we find the
+// competition/season context from whatever the including page actually has in
+// scope (or the query string), then choose the row for this team.
+$trackerCandidateRows = [];
+$trackerSeasonHint = null;
+$trackerCompetitionHint = null;
+$trackerBestRow = null;
+$trackerKnownComps = [];
+$trackerKnownSeasons = [];
+$trackerHalfEstimated = false;
 
-// Query halfway points
-$halfway_points_stmt = $db->prepare("SELECT points FROM team_halfway_points WHERE competition_code = ? AND season_label = ? AND team_name = ?");
-$halfway_points_stmt->bindValue(1, $competition_code);
-$halfway_points_stmt->bindValue(2, $season_label);
-$halfway_points_stmt->bindValue(3, $team_name);
-$result = $halfway_points_stmt->execute();
-$halfway_data = $result->fetchArray(SQLITE3_ASSOC);
-
-if ($halfway_data) {
-    $trackerHalfPoints = (int)$halfway_data['points'];
+if ($trackerPlayed <= $halfway_point) {
+    // All games played so far ARE first-half games.
+    $trackerHalfPoints = $trackerPoints;
 } else {
-    // Estimate if no halfway data available
-    $estimatedHalfPoints = $trackerPace !== null ? round($trackerPace * $halfway_point) : min($trackerPoints, $trackerHalfMaxPoints);
-    $trackerHalfPoints = max(0, min($trackerPoints, $estimatedHalfPoints));
+    if (!function_exists('tracker_norm_season')) {
+        function tracker_norm_season($value) {
+            $value = trim((string)$value);
+            if ($value === '') return '';
+            if (preg_match('/^(\d{4})\s*[\-\/]\s*(\d{4})$/', $value, $m)) return $m[1] . '-' . $m[2];
+            if (preg_match('/^(\d{4})\s*[\-\/]\s*(\d{2})$/', $value, $m)) return $m[1] . '-' . substr($m[1], 0, 2) . $m[2];
+            if (preg_match('/^(\d{4})$/', $value, $m)) return $m[1];
+            return strtolower($value);
+        }
+    }
+    if (!function_exists('tracker_comp_alias')) {
+        function tracker_comp_alias($value, array $knownCodes = []) {
+            $value = trim((string)$value);
+            if ($value === '') return null;
+            foreach ($knownCodes as $code) {
+                if (strcasecmp($value, $code) === 0) return $code;
+            }
+            $key = strtolower(preg_replace('/[^a-z0-9]+/i', '', $value));
+            $map = [
+                'premierleague' => 'PL', 'premier' => 'PL', 'epl' => 'PL',
+                'championship' => 'ELC', 'eflchampionship' => 'ELC',
+                'leagueone' => 'L1', 'league1' => 'L1',
+                'leaguetwo' => 'L2', 'league2' => 'L2',
+                'nationalleague' => 'NL', 'conference' => 'NL',
+            ];
+            if (!isset($map[$key])) return null;
+            $candidate = $map[$key];
+            foreach ($knownCodes as $code) {
+                if (strcasecmp($candidate, $code) === 0) return $code;
+            }
+            return $candidate;
+        }
+    }
+
+    $trackerTeamName = isset($team['team_name']) ? trim((string)$team['team_name'])
+                     : (isset($team['name']) ? trim((string)$team['name']) : null);
+
+    // Open the real database. The includes file sits one level below the root,
+    // so anchor on __DIR__ instead of a bare relative filename (a wrong working
+    // directory makes SQLite create an empty DB and every query silently fail).
+    $trackerDb = null;
+    $trackerOwnDb = false;
+    $trackerDbCandidates = [
+        __DIR__ . '/../football-stats.sqlite3',
+        dirname(__DIR__) . '/football-stats.sqlite3',
+        __DIR__ . '/football-stats.sqlite3',
+        (($_SERVER['DOCUMENT_ROOT'] ?? '') !== '' ? rtrim($_SERVER['DOCUMENT_ROOT'], '/') . '/football-stats.sqlite3' : ''),
+        (($_SERVER['DOCUMENT_ROOT'] ?? '') !== '' ? rtrim($_SERVER['DOCUMENT_ROOT'], '/') . '/football-stats/football-stats.sqlite3' : ''),
+        '/var/www/html/football-stats/football-stats.sqlite3',
+        'football-stats.sqlite3',
+    ];
+    foreach ($trackerDbCandidates as $trackerDbPath) {
+        if ($trackerDbPath !== '' && is_file($trackerDbPath) && is_readable($trackerDbPath) && filesize($trackerDbPath) > 0) {
+            try {
+                $trackerDb = new SQLite3($trackerDbPath, SQLITE3_OPEN_READONLY);
+                $trackerOwnDb = true;
+            } catch (Throwable $trackerDbErr) {
+                $trackerDb = null;
+            }
+            if ($trackerDb) break;
+        }
+    }
+
+    if ($trackerDb) {
+        // Known values, used to recognise season/competition variables held in
+        // scope under a different name by the including page.
+        $trackerRes = @$trackerDb->query("SELECT DISTINCT competition_code FROM team_halfway_points");
+        while ($trackerRes && ($trackerRow = $trackerRes->fetchArray(SQLITE3_NUM))) {
+            $trackerKnownComps[] = (string)$trackerRow[0];
+        }
+        if ($trackerRes) $trackerRes->finalize();
+
+        $trackerRes = @$trackerDb->query("SELECT DISTINCT season_label FROM team_halfway_points");
+        while ($trackerRes && ($trackerRow = $trackerRes->fetchArray(SQLITE3_NUM))) {
+            $trackerKnownSeasons[] = (string)$trackerRow[0];
+        }
+        if ($trackerRes) $trackerRes->finalize();
+
+        if ($trackerTeamName !== null && $trackerTeamName !== '') {
+            $trackerSeenKeys = [];
+            $trackerAddRow = function (array $row) use (&$trackerCandidateRows, &$trackerSeenKeys) {
+                $key = ($row['competition_code'] ?? '') . '|' . ($row['season_label'] ?? '') . '|' . strtolower((string)($row['team_name'] ?? ''));
+                if (isset($trackerSeenKeys[$key])) return;
+                $trackerSeenKeys[$key] = true;
+                $trackerCandidateRows[] = $row;
+            };
+
+            // Exact (case-insensitive) team name match.
+            $trackerStmt = $trackerDb->prepare(
+                "SELECT competition_code, season_label, team_name, points, matchweek, snapshot_date, source_updated_at
+                   FROM team_halfway_points
+                  WHERE team_name = :team COLLATE NOCASE"
+            );
+            if ($trackerStmt) {
+                $trackerStmt->bindValue(':team', $trackerTeamName, SQLITE3_TEXT);
+                $trackerRes = $trackerStmt->execute();
+                while ($trackerRes && ($trackerRow = $trackerRes->fetchArray(SQLITE3_ASSOC))) {
+                    $trackerAddRow($trackerRow);
+                }
+                $trackerStmt->close();
+            }
+
+            // Also pull prefix matches so "Leeds" and "Leeds United" style name
+            // variants are both considered.
+            $trackerParts = preg_split('/\s+/', $trackerTeamName);
+            $trackerPrefix = trim($trackerParts[0] ?? '');
+            if ($trackerPrefix !== '') {
+                $trackerStmt = $trackerDb->prepare(
+                    "SELECT competition_code, season_label, team_name, points, matchweek, snapshot_date, source_updated_at
+                       FROM team_halfway_points
+                      WHERE team_name LIKE :team"
+                );
+                if ($trackerStmt) {
+                    $trackerStmt->bindValue(':team', $trackerPrefix . '%', SQLITE3_TEXT);
+                    $trackerRes = $trackerStmt->execute();
+                    while ($trackerRes && ($trackerRow = $trackerRes->fetchArray(SQLITE3_ASSOC))) {
+                        $trackerAddRow($trackerRow);
+                    }
+                    $trackerStmt->close();
+                }
+            }
+        }
+    }
+
+    // Find the season/competition the including page is actually showing.
+    $trackerSeasonCheck = function ($value) use (&$trackerSeasonHint, $trackerKnownSeasons) {
+        if ($trackerSeasonHint !== null || !is_scalar($value)) return;
+        $candidate = tracker_norm_season($value);
+        if ($candidate === '') return;
+        foreach ($trackerKnownSeasons as $label) {
+            if ($candidate === tracker_norm_season($label)) { $trackerSeasonHint = $label; return; }
+        }
+    };
+    $trackerCompCheck = function ($value) use (&$trackerCompetitionHint, $trackerKnownComps) {
+        if ($trackerCompetitionHint !== null || !is_scalar($value)) return;
+        $alias = tracker_comp_alias($value, $trackerKnownComps);
+        if ($alias !== null) $trackerCompetitionHint = $alias;
+    };
+
+    $trackerScope = get_defined_vars();
+    foreach ($trackerScope as $trackerScopeName => $trackerScopeValue) {
+        $trackerScopeNameLower = strtolower((string)$trackerScopeName);
+        if (strpos($trackerScopeNameLower, 'tracker') === 0) continue;
+        if (in_array($trackerScopeName, ['GLOBALS', '_SERVER', '_ENV', '_COOKIE', '_FILES', '_SESSION', '_POST', 'argv', 'argc'], true)) continue;
+
+        if (is_array($trackerScopeValue)) {
+            if (!in_array($trackerScopeName, ['_GET', '_REQUEST', 'team', 'selected_team', 'team_row'], true)
+                && !preg_match('/(competition|league|season|team)/i', $trackerScopeName)) {
+                continue;
+            }
+            foreach ($trackerScopeValue as $trackerKey => $trackerValue) {
+                if (!is_scalar($trackerValue)) continue;
+                $trackerKeyLower = strtolower((string)$trackerKey);
+                if (strpos($trackerKeyLower, 'season') !== false) $trackerSeasonCheck($trackerValue);
+                if (preg_match('/(competition|league|comp|division)/', $trackerKeyLower)) $trackerCompCheck($trackerValue);
+                if (preg_match('/season/i', $trackerScopeNameLower)) $trackerSeasonCheck($trackerValue);
+                if (preg_match('/(competition|league)/i', $trackerScopeNameLower)) $trackerCompCheck($trackerValue);
+            }
+            continue;
+        }
+
+        if (!is_scalar($trackerScopeValue)) continue;
+        $trackerScopeString = trim((string)$trackerScopeValue);
+        if ($trackerScopeString === '') continue;
+
+        // Exact value match regardless of the variable's name.
+        $trackerSeasonCheck($trackerScopeString);
+        $trackerCompCheck($trackerScopeString);
+
+        // Name-guided matches (e.g. $league = 'Premier League').
+        if (strpos($trackerScopeNameLower, 'season') !== false) $trackerSeasonCheck($trackerScopeString);
+        if (preg_match('/(competition|league|comp|division)/', $trackerScopeNameLower)) $trackerCompCheck($trackerScopeString);
+    }
+
+    // Score every candidate row: season breaks ties first, then competition,
+    // then the halfway matchweek, then whether the points are plausible.
+    $trackerBestScore = -1;
+    $trackerBestDate = '';
+    $trackerBestUpdated = -1;
+    foreach ($trackerCandidateRows as $trackerRow) {
+        $trackerScore = 0;
+
+        $trackerRowSeasonNorm = tracker_norm_season($trackerRow['season_label'] ?? '');
+        if ($trackerSeasonHint !== null && $trackerRowSeasonNorm === $trackerSeasonHint) {
+            $trackerScore += 1000000;
+        }
+        if ($trackerCompetitionHint !== null && strcasecmp((string)($trackerRow['competition_code'] ?? ''), $trackerCompetitionHint) === 0) {
+            $trackerScore += 100000;
+        }
+        if ($halfway_point > 0 && isset($trackerRow['matchweek']) && $trackerRow['matchweek'] !== null && $trackerRow['matchweek'] !== '') {
+            $trackerScore += ((int)$trackerRow['matchweek'] === (int)$halfway_point) ? 10000 : -10000;
+        }
+        if ((int)($trackerRow['points'] ?? 0) <= $trackerPoints) {
+            $trackerScore += 1000;
+        }
+
+        $trackerDate = (string)($trackerRow['snapshot_date'] ?? '');
+        $trackerUpdated = (int)($trackerRow['source_updated_at'] ?? 0);
+
+        if ($trackerScore > $trackerBestScore
+            || ($trackerScore === $trackerBestScore && (
+                $trackerDate > $trackerBestDate
+                || ($trackerDate === $trackerBestDate && $trackerUpdated > $trackerBestUpdated)
+            ))) {
+            $trackerBestScore = $trackerScore;
+            $trackerBestDate = $trackerDate;
+            $trackerBestUpdated = $trackerUpdated;
+            $trackerBestRow = $trackerRow;
+        }
+    }
+
+    if ($trackerBestRow !== null) {
+        // Never borrow another season's row if the page told us the season.
+        if ($trackerSeasonHint !== null
+            && tracker_norm_season($trackerBestRow['season_label'] ?? '') !== $trackerSeasonHint) {
+            $trackerBestRow = null;
+        }
+        // Never borrow another competition's snapshot.
+        if ($trackerBestRow !== null && $trackerCompetitionHint !== null
+            && strcasecmp((string)($trackerBestRow['competition_code'] ?? ''), $trackerCompetitionHint) !== 0) {
+            $trackerBestRow = null;
+        }
+        // A halfway record with a different matchweek is for a different format.
+        if ($trackerBestRow !== null && $halfway_point > 0
+            && isset($trackerBestRow['matchweek']) && $trackerBestRow['matchweek'] !== null && $trackerBestRow['matchweek'] !== ''
+            && (int)$trackerBestRow['matchweek'] !== (int)$halfway_point) {
+            $trackerBestRow = null;
+        }
+    }
+
+    if ($trackerBestRow !== null) {
+        $trackerHalfPoints = max(0, min($trackerPoints, (int)$trackerBestRow['points']));
+    }
+
+    if ($trackerOwnDb && $trackerDb) {
+        $trackerDb->close();
+    }
 }
 
-// Close database connection
-$db->close();
+if ($trackerHalfPoints === null) {
+    // No halfway record matched; estimate from season pace and flag it.
+    $trackerHalfEstimated = true;
+    $trackerHalfPoints = $trackerPace === null ? 0 : (int)round($trackerPace * $halfway_point);
+    $trackerHalfPoints = max(0, min($trackerHalfMaxPoints, $trackerHalfPoints));
+}
+$trackerHalfPoints = max(0, min($trackerPoints, (int)$trackerHalfPoints));
 
-$trackerHalfProjection = $trackerPace === null ? null : min($trackerHalfMaxPoints, $trackerHalfPoints + $trackerPace * $trackerHalfRemaining);
+$trackerHalfPace = $trackerHalfPlayed > 0 ? $trackerHalfPoints / $trackerHalfPlayed : null;
+$trackerHalfProjection = $trackerHalfPace === null ? null : min($trackerHalfMaxPoints, $trackerHalfPoints + $trackerHalfPace * $trackerHalfRemaining);
 $trackerHalfPhase = $trackerHalfReached ? 'First half complete' : ($trackerPlayed === 0 ? 'Not started' : 'In progress');
 $trackerHalfPhaseBadge = $trackerHalfPhase . ' · ' . round($trackerHalfPercent, 1) . '%';
 if ($trackerLeagueName !== null) {
@@ -104,33 +364,28 @@ $trackerHalfMilestones = array_values(array_unique($trackerHalfMilestones));
 sort($trackerHalfMilestones);
 
 // ---- Second Half tracker --------------------------------------------------
-$trackerSecondHalfTotalGames = $trackerTotalGames - $halfway_point;
+$trackerSecondHalfTotalGames = max(0, $trackerTotalGames - $halfway_point);
 $trackerSecondHalfPlayed = max(0, min($trackerSecondHalfTotalGames, $trackerPlayed - $halfway_point));
 $trackerSecondHalfRemaining = max(0, $trackerSecondHalfTotalGames - $trackerSecondHalfPlayed);
 $trackerSecondHalfMaxPoints = $trackerSecondHalfTotalGames * $trackerWinPoints;
 $trackerSecondHalfAvailable = $trackerSecondHalfRemaining * $trackerWinPoints;
 
-// CRITICAL FIX: Calculate second half points properly using actual halfway points
-if ($trackerHalfPoints !== 'N/A' && is_numeric($trackerHalfPoints)) {
-    $trackerSecondHalfPoints = max(0, $trackerPoints - $trackerHalfPoints);
-} else {
-    // No halfway data - use estimated season progress
-    $trackerSecondHalfPoints = max(0, $trackerPoints - (int)round($trackerPace * $halfway_point));
-}
+// Derived from the first-half figure so the two can never contradict each other.
+$trackerSecondHalfPoints = max(0, $trackerPoints - $trackerHalfPoints);
 
 $trackerSecondHalfReached = $trackerPlayed > $halfway_point;
 $trackerSecondHalfPercent = $trackerSecondHalfTotalGames > 0 ? min(100, max(0, $trackerSecondHalfPlayed / max(1, $trackerSecondHalfTotalGames) * 100)) : 0;
 $trackerSecondHalfPace = $trackerSecondHalfPlayed > 0 ? ($trackerSecondHalfPoints / $trackerSecondHalfPlayed) : null;
 $trackerSecondHalfProjection = $trackerSecondHalfPace === null ? null : min($trackerSecondHalfMaxPoints, $trackerSecondHalfPoints + $trackerSecondHalfPace * $trackerSecondHalfRemaining);
-$trackerSecondHalfPhase = $trackerSecondHalfReached 
-    ? ($trackerSecondHalfRemaining === 0 ? 'Second half complete' : 'Second half in progress') 
+$trackerSecondHalfPhase = $trackerSecondHalfReached
+    ? ($trackerSecondHalfRemaining === 0 ? 'Second half complete' : 'Second half in progress')
     : 'Second half not started';
 $trackerSecondHalfPhaseBadge = $trackerSecondHalfPhase . ' · ' . round($trackerSecondHalfPercent, 1) . '%';
 if ($trackerLeagueName !== null) {
     $trackerSecondHalfPhaseBadge .= ' · ' . $trackerLeagueName;
 }
 
-// Second half milestones: same base list, capped at second half maximum
+// Second half milestones: same base list, capped at second half maximum.
 $trackerSecondHalfMilestones = array_values(array_unique(array_filter(
     $trackerBaseMilestones,
     function ($trackerMilestone) use ($trackerSecondHalfMaxPoints) {
@@ -150,10 +405,23 @@ $trackerHalfMaxAchievable = $trackerHalfReached
     : min($trackerHalfMaxPoints, $trackerHalfPoints + $trackerHalfAvailable);
 $trackerSecondHalfMaxAchievable = $trackerSecondHalfPoints + $trackerSecondHalfAvailable;
 
-// Check if we have valid data to display trackers
-$showSeasonTracker = true; // Always show season tracker
+// Check if we have valid data to display trackers.
+$showSeasonTracker = true;
 $showFirstHalfTracker = $trackerHalfPlayed > 0 || $trackerHalfRemaining > 0;
 $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemaining > 0;
+
+if (!empty($_GET['tracker_debug'])) {
+    echo '<pre style="white-space:pre-wrap;color:#d0d5df;background:#222732;padding:12px;border-radius:8px">';
+    echo 'team           = ' . var_export($team['team_name'] ?? null, true) . "\n";
+    echo 'comp hint      = ' . var_export($trackerCompetitionHint, true) . "\n";
+    echo 'season hint    = ' . var_export($trackerSeasonHint, true) . "\n";
+    echo 'candidate rows = ' . count($trackerCandidateRows) . "\n";
+    echo 'chosen row     = ' . var_export($trackerBestRow, true) . "\n";
+    echo 'half points    = ' . var_export($trackerHalfPoints, true) . "\n";
+    echo 'estimated      = ' . ($trackerHalfEstimated ? 'yes' : 'no') . "\n";
+    echo '2nd half pts   = ' . var_export($trackerSecondHalfPoints, true) . "\n";
+    echo '</pre>';
+}
 ?>
 <style>
 .tracker-progress { background:linear-gradient(135deg,#252a38,#2e3136); color:#fff; border:1px solid #596174; }
@@ -181,7 +449,6 @@ $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemai
 .tracker-progress .tracker-badge.is-behind   { background:#7a5a12; border-color:#f5c542; color:#fff3cc; }
 .tracker-progress .tracker-badge.is-out      { background:#6d2230; border-color:#ff6b81; color:#ffd9de; }
 .tracker-progress .tracker-badge.is-neutral  { background:#3a4150; border-color:#78818f; color:#dfe4ec; }
-/* faint row accent, optional */
 .tracker-progress .tracker-row.is-reached th { box-shadow: inset 3px 0 0 #37d18b; }
 .tracker-progress .tracker-row.is-on-pace th { box-shadow: inset 3px 0 0 #54a9ff; }
 .tracker-progress .tracker-row.is-behind th  { box-shadow: inset 3px 0 0 #f5c542; }
@@ -200,6 +467,7 @@ $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemai
 .tracker-progress .tracker-data-unavailable { padding:20px; text-align:center; background:#2d333f; border-radius:8px; margin:20px 0; }
 .tracker-progress .tracker-data-unavailable p { margin:10px 0; color:#d0d5df; }
 .tracker-progress .tracker-data-unavailable strong { color:#ff6b81; }
+.tracker-progress .tracker-estimate-note { display:inline-block; margin-top:6px; padding:4px 10px; border-radius:6px; background:rgba(245,197,66,.14); border:1px solid #f5c542; color:#fff3cc; font-size:13px; }
 </style>
 
 <?php if ($showSeasonTracker): ?>
@@ -330,6 +598,9 @@ $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemai
         <div class="tracker-metric"><span class="tracker-muted">Maximum possible points</span><strong><?= $trackerHalfMaxPoints ?></strong></div>
         <div class="tracker-metric"><span class="tracker-muted">Maximum achievable</span><strong><?= $trackerHalfMaxAchievable ?></strong></div>
     </div>
+    <?php if ($trackerHalfEstimated): ?>
+        <p class="tracker-muted"><span class="tracker-estimate-note">Estimate — no halfway snapshot matched this team row</span></p>
+    <?php endif; ?>
     <p class="tracker-muted">First half progress from game 1 to <?= $halfway_point ?>. <?php if($trackerHalfReached): ?>Points shown are actual points earned in the first half.<?php else: ?>Points shown are current season total (first half not yet complete).<?php endif; ?> Remaining points use the highest available result score (<?= $trackerWinPoints ?> points per game).</p>
     <details open>
         <summary>First half target planner</summary>
@@ -455,7 +726,6 @@ $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemai
                             : 'Not achievable from the remaining games in second half';
                     } else {
                         $trackerRequiredPpg = $trackerNeeded / $trackerSecondHalfRemaining;
-                        $trackerSecondHalfPace = $trackerSecondHalfPlayed > 0 ? $trackerSecondHalfPoints / $trackerSecondHalfPlayed : null;
                         if ($trackerSecondHalfPace === null) {
                             $trackerPpgClass = 'is-neutral';
                             $trackerPpgNote  = 'No games played in second half yet';
@@ -492,20 +762,5 @@ $showSecondHalfTracker = $trackerSecondHalfPlayed > 0 || $trackerSecondHalfRemai
         </div>
         <p class="tracker-muted">Second half targets are planning aids only. They do not guarantee safety, promotion or qualification.</p>
     </details>
-</section>
-<?php endif; ?>
-
-<?php if (!$showSeasonTracker && !$showFirstHalfTracker && !$showSecondHalfTracker): ?>
-<section class="panel tracker-progress" aria-label="Data unavailable">
-    <div class="tracker-data-unavailable">
-        <h2>Football data is temporarily unavailable</h2>
-        <p>The dashboard could not read this view. Please try again later or ask an administrator to check the database configuration.</p>
-        <p><strong>This appears if viewing matchweek 19 or later</strong> when the database view is not accessible.</p>
-        <p>Current status: 
-            <br>• Season tracker: <?= $showSeasonTracker ? 'Available' : 'Unavailable' ?>
-            <br>• First half tracker: <?= $showFirstHalfTracker ? 'Available' : 'Unavailable' ?>
-            <br>• Second half tracker: <?= $showSecondHalfTracker ? 'Available' : 'Unavailable' ?>
-        </p>
-    </div>
 </section>
 <?php endif; ?>
